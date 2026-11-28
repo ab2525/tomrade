@@ -90,7 +90,8 @@ The header's **Exclude internal / Include internal** switch (URL
 `internal=include`; excluded by default) leaves out the maintainer's own
 installs: every anonymous ID that ever sent an event from a non-release build
 (a `-`/`+` version such as `0.26.0-dev`, or `0.1.0` from an unpackaged
-checkout). A release build run with `TOMRADE_ANALYTICS_INTERNAL=1` reports
+checkout). Published prereleases (`-alpha.N`, `-beta.N`, `-rc.N`, which anyone
+can get from the beta update channel) count as real users. A release build run with `TOMRADE_ANALYTICS_INTERNAL=1` reports
 `X.Y.Z+internal` and counts as internal too. The AI analysis reads the same view
 and is told which one it read.
 

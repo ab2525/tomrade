@@ -158,4 +158,26 @@ describe("internal anonymous ids", () => {
     expect(await call<{ internal: number }>("select public.tomrade_analytics_retention() as result")).toMatchObject({ internal: 1 });
     expect((await internalIds()).map((r) => r.anon_id)).toEqual([MAINTAINER, TAGGED]);
   });
+
+  it("counts a published beta or rc as a real user once 202611280001 runs, and gives back the days a beta hid", async () => {
+    const BETA = "bbbbbbbbbbbbbbbbbbbbbbbbbb";
+    const BOTH = "dddddddddddddddddddddddddd";
+    await ingest([start(BETA, DAY1, "0.28.0-beta.1"), session(BETA, DAY1, "0.28.0-beta.1", 4_000)]);
+    await ingest([start(BOTH, DAY1, "0.28.0-beta.2"), session(BOTH, DAY2, "0.29.0-dev", 2_000)]);
+    await aggregate(DAY1, DAY2);
+    expect((await internalIds()).map((r) => r.anon_id)).toEqual([BETA, BOTH, MAINTAINER, TAGGED]);
+    expect(await splits(DAY1)).toEqual([{ internal: false, active_ms: 10_000, actors: 1 }, { internal: true, active_ms: 124_000, actors: 2 }]);
+
+    await db.exec(migration("202611280001_analytics_betas_are_real.sql"));
+    expect((await internalIds()).map((r) => r.anon_id)).toEqual([BOTH, MAINTAINER, TAGGED]);
+    // Its mark now starts at the dev build, not at the beta.
+    expect(await call<number>("select (extract(epoch from since) * 1000)::float8 as result from public.tomrade_analytics_internal where anon_id = $1", [BOTH])).toBe(DAY2);
+    expect(await splits(DAY1)).toEqual([{ internal: false, active_ms: 14_000, actors: 2 }, { internal: true, active_ms: 120_000, actors: 1 }]);
+
+    const internal = async (client: string) => call<boolean>("select public.tomrade_analytics_internal_client($1) as result", [client]);
+    for (const client of ["0.26.0-dev", "0.29.0+internal", "0.1.0", "0.0.0-check", "0.28.0-beta.1+internal"]) expect(await internal(client)).toBe(true);
+    for (const client of ["0.28.0", "0.28.0-beta.1", "0.28.0-beta.12", "1.0.0-rc.2", "1.0.0-alpha.1"]) expect(await internal(client)).toBe(false);
+    expect(await ingest([session(BETA, DAY2, "0.28.0-beta.2", 1_000)])).toMatchObject({ accepted: 1 });
+    expect((await internalIds()).map((r) => r.anon_id)).not.toContain(BETA);
+  });
 });
