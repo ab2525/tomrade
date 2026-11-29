@@ -2509,3 +2509,32 @@ describe("syncing a session back", () => {
     }
   });
 });
+
+describe("sync_git", () => {
+  it("reads git at once when an agent calls it after a merge, instead of waiting for the timer", async () => {
+    const { ctx, items, project, board, checkout } = await machine();
+    try {
+      await ctx.codeLink.scan(project.id);
+      const item = items.create({ projectId: project.id, boardId: board.id, title: "Merge me", status: "todo", by: "human" });
+      const branch = `${item.key.toLowerCase()}/merge-me`;
+      git(["checkout", "-q", "-b", branch], checkout);
+      fs.writeFileSync(path.join(checkout, "merge.ts"), "export {};\n");
+      git(["add", "-A"], checkout);
+      git(["commit", "-q", "-m", `${item.key}: merge me`], checkout);
+      git(["push", "-q", "origin", branch], checkout);
+      const inv = { by: "ai:mcp" as const, projectId: project.id };
+      expect(await ctx.tools.execute("sync_git", { key: item.key }, inv)).toMatchObject({ repos: 1, scanned: 1, offline: 0, moved: 1, ticket: { key: item.key, status: "doing" } });
+
+      git(["checkout", "-q", "main"], checkout);
+      git(["merge", "-q", "--no-ff", "-m", `Merge ${branch}`, branch], checkout);
+      git(["push", "-q", "origin", "main"], checkout);
+      expect(await ctx.tools.execute("sync_git", { key: item.key }, inv)).toMatchObject({ moved: 1, ticket: { key: item.key, status: "done" } });
+      expect(items.get(project.id, item.id)!.updatedBy).toBe("sync:git");
+      // Without a key it only says what the pass did.
+      expect(await ctx.tools.execute("sync_git", {}, inv)).toEqual({ repos: 1, scanned: 1, offline: 0, moved: 0 });
+      await expect(ctx.tools.execute("sync_git", { key: "TOM-9999" }, inv)).rejects.toThrow("no ticket TOM-9999");
+    } finally {
+      await ctx.fiber.dispose();
+    }
+  });
+});

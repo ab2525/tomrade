@@ -18,6 +18,7 @@ import type { CodeLinkStore, CodeLinkView, SessionView } from "./store.js";
 import type { PrState } from "./rules.js";
 import type { CodeSummaryView, StartBatchCard, StartBatchEntry, StartBatchRequest, StartConfig } from "./service.js";
 import type { MergeLocalResult } from "./landing.js";
+import type { ScanSummary } from "./scan/absorb.js";
 import { contract, errorMessage } from "@tomradex/contracts";
 
 /** What the tools need from the service without importing it. */
@@ -63,7 +64,7 @@ export interface ToolHost {
   letGo(projectId: string, connection: string, sessionId: string, itemId: string): void;
   notify(projectId: string): void;
   /** A scan that starts now, after any running one: what git and GitHub say at this moment. */
-  rescan(projectId: string): Promise<unknown>;
+  rescan(projectId: string): Promise<ScanSummary>;
   /** What GitHub says now of one ticket's open pull requests: no fetch, no other repository. */
   settleTicket(projectId: string, itemId: string): Promise<void>;
   summary(projectId: string, itemId: string): CodeSummaryView;
@@ -786,6 +787,32 @@ export function registerTools(ctx: Context, host: ToolHost): void {
         const item = ctx.items.getByKey(projectId, key.toUpperCase());
         if (!item) throw new Error(`get_code_links: no ticket ${key} in this project`);
         return { key: item.key, status: item.status, workType: item.workType, ...host.summary(projectId, item.id) };
+      }
+    })
+  );
+
+  ctx.tools.register(
+    defineTool({
+      name: "sync_git",
+      title: "Read git now",
+      description:
+        "Read this project's repositories from git and GitHub now — fetch, then move each ticket as its code says (commits → Doing, open pull request → Verifying, merge → Done, unblocking the tickets that wait on it) — instead of waiting for the next scan, which runs every 2 minutes while a Tomrade window shows and every 10 while none does. Call it right after a pull request merged (one you merged, or the person says they merged), never in a loop. Pass `key` to have that ticket's status back.",
+      input: z.object({ key: z.string().optional().describe("Ticket key, e.g. TOM-42, whose status to return"), projectId: z.string().optional() }),
+      execute: async ({ key, projectId: given }, inv) => {
+        const projectId = requireProjectId("sync_git", given, inv);
+        const item = key ? ctx.items.getByKey(projectId, key.toUpperCase()) : null;
+        if (key && !item) throw new Error(`sync_git: no ticket ${key} in this project`);
+        const s = await host.rescan(projectId);
+        const after = item ? ctx.items.get(projectId, item.id) : null;
+        return {
+          repos: s.repos,
+          scanned: s.scanned,
+          // Read from this machine's last view of the remote: its fetch failed.
+          offline: s.offline,
+          moved: s.changed,
+          ...(s.skipped.length ? { skipped: s.skipped } : {}),
+          ...(after ? { ticket: { key: after.key, status: after.status } } : {})
+        };
       }
     })
   );

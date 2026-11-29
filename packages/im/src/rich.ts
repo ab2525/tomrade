@@ -247,7 +247,7 @@ const TOOL: Record<string, ImPlainWord | null> = {
   list_items: "toolBacklog", get_item: "toolBacklog", count_items: "toolBacklog", find_gaps: "toolBacklog", review_dependencies: "toolBacklog",
   search_notes: "toolBacklog", list_decisions: "toolBacklog",
   list_repos: "toolProject", list_projects: "toolProject", list_workstreams: "toolProject", get_project_rules: "toolProject", get_settings: "toolProject",
-  whoami: "toolProject", list_templates: "toolProject", list_fields: "toolProject", get_code_links: "toolProject",
+  whoami: "toolProject", list_templates: "toolProject", list_fields: "toolProject", get_code_links: "toolProject", sync_git: "toolProject",
   bash: "toolCommand", shell: "toolCommand", exec_command: "toolCommand",
   read: "toolRead", grep: "toolRead", glob: "toolRead", ls: "toolRead", read_file: "toolRead", list_files: "toolRead", search_files: "toolRead",
   edit: "toolEdit", write: "toolEdit", multiedit: "toolEdit", notebookedit: "toolEdit", write_file: "toolEdit", apply_patch: "toolEdit",
