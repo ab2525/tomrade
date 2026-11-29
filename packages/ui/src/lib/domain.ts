@@ -1,4 +1,4 @@
-import { isBuiltinLayout, type BuiltinFieldId, type BuiltinLayout, type FieldDef, type FieldType, type FilterOp, type Item, type ItemStatus, type Layout, type OplogEntry, type Priority, type Provenance, type WorkType } from "@tomradex/domain";
+import { isBuiltinLayout, type BuiltinFieldId, type BuiltinLayout, type FieldDef, type FieldType, type FilterOp, type Item, type ItemStatus, type Layout, type OpenLookup, type OplogEntry, type Priority, type Provenance, type WorkType } from "@tomradex/domain";
 import { ICON_IDS, type IconId } from "~/components/icons";
 import { say, type Locale, type MessageKey } from "./dicts";
 
@@ -36,6 +36,8 @@ export const PRIORITIES: Priority[] = [0, 1, 2, 3, 4];
 export const PRIORITY_LABEL: string[] = PRIORITIES.map(() => "");
 
 export const PROVENANCE: Record<Provenance, string> = { ai: "", human: "", sync: "", locked: "" };
+/** The Blocked field's two values: waits on an open ticket, or on nothing still open. */
+export const BLOCKED: Record<"yes" | "no", string> = { yes: "", no: "" };
 
 /** The glyphs a workstream or a view may carry in the sidebar. */
 const GLYPHS: [IconId, MessageKey][] = [
@@ -54,7 +56,7 @@ const GLYPHS: [IconId, MessageKey][] = [
 export const BOARD_GLYPHS: [IconId, string][] = GLYPHS.map(([icon]) => [icon, ""]);
 
 /** Built-in field names, localized in place like the tables above. */
-export const FIELD_LABEL: Record<BuiltinFieldId, string> = { title: "", status: "", workType: "", priority: "", epic: "", labels: "", board: "", updated: "", key: "", provenance: "" };
+export const FIELD_LABEL: Record<BuiltinFieldId, string> = { title: "", status: "", workType: "", priority: "", epic: "", labels: "", board: "", updated: "", key: "", provenance: "", blocked: "" };
 
 export const FIELD_TYPE_LABEL: Record<FieldType, string> = { text: "", number: "", date: "", select: "", checkbox: "", labels: "", item: "" };
 
@@ -83,6 +85,7 @@ const STATUS_KEY: Record<ItemStatus, MessageKey> = {
   cancelled: "domain.status_cancelled"
 };
 const PRIORITY_KEY: Record<Priority, MessageKey> = { 0: "domain.priority0", 1: "domain.priority1", 2: "domain.priority2", 3: "domain.priority3", 4: "domain.priority4" };
+const BLOCKED_KEY: Record<"yes" | "no", MessageKey> = { yes: "domain.blocked_yes", no: "domain.blocked_no" };
 const PROVENANCE_KEY: Record<Provenance, MessageKey> = { ai: "domain.provenance_ai", human: "domain.provenance_human", sync: "domain.provenance_sync", locked: "domain.provenance_locked" };
 const FIELD_KEY: Record<BuiltinFieldId, MessageKey> = {
   title: "domain.field_title",
@@ -94,7 +97,8 @@ const FIELD_KEY: Record<BuiltinFieldId, MessageKey> = {
   board: "domain.field_board",
   updated: "domain.field_updated",
   key: "domain.field_key",
-  provenance: "domain.field_provenance"
+  provenance: "domain.field_provenance",
+  blocked: "domain.field_blocked"
 };
 const FIELD_TYPE_KEY: Record<FieldType, MessageKey> = {
   text: "domain.fieldType_text",
@@ -140,6 +144,7 @@ export function setDomainLocale(locale: Locale): void {
   for (const k of STATUS_KEYS) STATUS[k].label = word(STATUS_KEY[k]);
   for (const p of PRIORITIES) PRIORITY_LABEL[p] = word(PRIORITY_KEY[p]);
   for (const p of Object.keys(PROVENANCE) as Provenance[]) PROVENANCE[p] = word(PROVENANCE_KEY[p]);
+  for (const b of ["yes", "no"] as const) BLOCKED[b] = word(BLOCKED_KEY[b]);
   GLYPHS.forEach(([, key], i) => (BOARD_GLYPHS[i][1] = word(key)));
   for (const f of Object.keys(FIELD_LABEL) as BuiltinFieldId[]) FIELD_LABEL[f] = word(FIELD_KEY[f]);
   for (const ty of Object.keys(FIELD_TYPE_LABEL) as FieldType[]) FIELD_TYPE_LABEL[ty] = word(FIELD_TYPE_KEY[ty]);
@@ -273,3 +278,12 @@ export function ledgerMarkOf(entry: OplogEntry): "tick" | "lock" | "sync" | null
 
 /** Epics are structure, not cards: they name the epic columns and never fill one. */
 export const isTicket = (item: Item) => item.kind !== "epic";
+
+/**
+ * Which tickets are still open, for the Blocked field, read from the tickets loaded here. The window holds every open
+ * ticket, so one it lacks is closed and blocks nothing.
+ */
+export const openIn = (items: readonly Item[]): OpenLookup => {
+  const open = new Set(items.filter((i) => i.status !== "done" && i.status !== "cancelled").map((i) => i.id));
+  return (id) => open.has(id);
+};

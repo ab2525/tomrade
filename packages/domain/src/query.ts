@@ -1,4 +1,4 @@
-import { CHECKED, EMPTY_KEY, fieldValueOf, type FieldDef } from "./fields.js";
+import { CHECKED, EMPTY_KEY, fieldValueOf, type FieldDef, type OpenLookup } from "./fields.js";
 import type { FieldValue, Item } from "./types.js";
 
 /**
@@ -90,8 +90,8 @@ export function dayBound(value: FieldValue | null | undefined, op: "gte" | "lte"
   return op === "lte" ? t + DAY - 1 : t;
 }
 
-function matchesClause(item: Item, clause: FilterClause): boolean {
-  const raw = fieldValueOf(item, clause.field);
+function matchesClause(item: Item, clause: FilterClause, open?: OpenLookup): boolean {
+  const raw = fieldValueOf(item, clause.field, open);
   const values = Array.isArray(raw) ? raw : raw === null ? [] : [raw];
   switch (clause.op) {
     case "in": {
@@ -122,7 +122,8 @@ function matchesClause(item: Item, clause: FilterClause): boolean {
   }
 }
 
-export const matchesFilter = (item: Item, filter: FilterClause[]): boolean => filter.every((c) => matchesClause(item, c));
+/** `open` answers for the tickets an item waits on, which the Blocked field reads. */
+export const matchesFilter = (item: Item, filter: FilterClause[], open?: OpenLookup): boolean => filter.every((c) => matchesClause(item, c, open));
 
 /**
  * The terms of a search: whitespace-separated words, except that a run in
@@ -192,7 +193,7 @@ export function compareItems(a: Item, b: Item, sortBy: SortKey[], ctx: QueryCont
 export function groupSpaceOf(def: FieldDef, options: { id: string }[]): string[] {
   if (def.type === "checkbox") return [String(CHECKED), EMPTY_KEY];
   const keys = options.map((o) => o.id);
-  // Total fields: every item has a status, a priority, a provenance and a workstream.
-  if (def.id === "status" || def.id === "priority" || def.id === "provenance" || def.id === "board") return keys;
+  // Total fields: every item has a status, a priority, a provenance, a workstream and is blocked or not.
+  if (def.id === "status" || def.id === "priority" || def.id === "provenance" || def.id === "board" || def.id === "blocked") return keys;
   return [...keys, EMPTY_KEY];
 }

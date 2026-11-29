@@ -16,6 +16,8 @@ export interface Compiled {
 }
 
 const PROVENANCE_SQL = "CASE WHEN i.human_locked = 1 THEN 'locked' WHEN i.updated_by LIKE 'ai:%' THEN 'ai' WHEN i.updated_by LIKE 'sync:%' THEN 'sync' ELSE 'human' END";
+/** Waits on a ticket that is neither done nor cancelled; an edge to itself counts for nothing. */
+const BLOCKED_SQL = "CASE WHEN EXISTS (SELECT 1 FROM item_relations r JOIN items b ON b.id = r.from_item_id WHERE r.kind = 'blocks' AND r.to_item_id = i.id AND r.from_item_id <> i.id AND b.status NOT IN ('done', 'cancelled')) THEN 'yes' ELSE 'no' END";
 const STATUS_RANK_SQL = `CASE i.status ${ITEM_STATUSES.map((s, n) => `WHEN '${s}' THEN ${n}`).join(" ")} END`;
 /** `derived` holds each derived field's scalar SQL over `i`, as the plugin that computes it gave it. */
 export function compileQuery(q: { filter: FilterClause[]; sortBy: SortKey[] }, defs: Map<string, FieldDef>, derived: Map<string, string> = new Map()): Compiled {
@@ -59,6 +61,8 @@ export function compileQuery(q: { filter: FilterClause[]; sortBy: SortKey[] }, d
         return { expr: "i.key_num", bind: Number };
       case "provenance":
         return { expr: `(${PROVENANCE_SQL})`, bind: String };
+      case "blocked":
+        return { expr: `(${BLOCKED_SQL})`, bind: String };
       case "labels":
         return null;
       default: {

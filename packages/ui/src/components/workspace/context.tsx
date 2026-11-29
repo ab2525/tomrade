@@ -23,7 +23,7 @@ import {
   type View,
   type ViewQuery
 } from "@tomradex/domain";
-import { PRIORITY_LABEL, PROVENANCE, STATUS, STATUS_KEYS, checkedLabel, emptyGroupLabel, isTicket } from "~/lib/domain";
+import { BLOCKED, PRIORITY_LABEL, PROVENANCE, STATUS, STATUS_KEYS, checkedLabel, emptyGroupLabel, isTicket, openIn } from "~/lib/domain";
 import { useI18n } from "~/lib/i18n";
 import { hiddenCount, mergeById, pageSize } from "~/lib/closedWindow";
 import { reportAction, reportSettled } from "~/lib/analytics";
@@ -413,6 +413,8 @@ export function WorkspaceProvider({
           return ["4", "3", "2", "1", "0"].map((p) => ({ key: p, name: PRIORITY_LABEL[Number(p)] }));
         case "provenance":
           return (["human", "ai", "sync", "locked"] as const).map((p) => ({ key: p, name: PROVENANCE[p] }));
+        case "blocked":
+          return (["yes", "no"] as const).map((b) => ({ key: b, name: BLOCKED[b] }));
         case "epic":
           return epics.map((e) => ({ key: e.id, name: e.title }));
         case "board":
@@ -483,7 +485,8 @@ export function WorkspaceProvider({
     const owned = all.filter(isTicket);
     const terms = searchTerms(search);
     const matched = terms.length ? owned.filter((i) => matchesSearch(i, terms)) : owned;
-    const visible = matched.filter((i) => matchesFilter(i, live.query.filter)).sort((a, b) => compareItems(a, b, live.query.sortBy, queryCtx, rankOf));
+    const open = openIn(all);
+    const visible = matched.filter((i) => matchesFilter(i, live.query.filter, open)).sort((a, b) => compareItems(a, b, live.query.sortBy, queryCtx, rankOf));
     const shown = (status: ClosedStatus) => visible.reduce((n, i) => n + (i.status === status ? 1 : 0), 0);
     const closed: ClosedView = {
       totals: closedTotals,

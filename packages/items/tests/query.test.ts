@@ -26,6 +26,10 @@ async function seed() {
   ] as const;
   const created = rows.map((r, i) => items.create({ projectId: project.id, boardId: board.id, rank: i, ...r }));
   const locked = items.update(project.id, created[2].id, { humanLocked: true }, "human");
+  // Delta waits on Alpha (open) and on Gamma (done); Epsilon waits on beta (open); Alpha waits only on Gamma (done).
+  items.update(project.id, created[0].id, { blocks: [created[3].id] }, "human");
+  items.update(project.id, created[1].id, { blocks: [created[4].id] }, "ai:mcp");
+  items.update(project.id, created[2].id, { blocks: [created[3].id, created[0].id] }, "human");
   const defs = new Map(fields.list(project.id).map((d) => [d.id, d]));
   const ctx: QueryContext = {
     defs,
@@ -39,8 +43,10 @@ async function seed() {
 }
 
 function evaluate(all: Item[], filter: FilterClause[], sortBy: SortKey[], ctx: QueryContext): string[] {
+  const byId = new Map(all.map((i) => [i.id, i]));
+  const open = (id: string) => { const b = byId.get(id); return !!b && b.status !== "done" && b.status !== "cancelled"; };
   return all
-    .filter((i) => matchesFilter(i, filter))
+    .filter((i) => matchesFilter(i, filter, open))
     .sort((a, b) => compareItems(a, b, sortBy, ctx, (i) => i.rank))
     .map((i) => i.id);
 }
@@ -62,6 +68,9 @@ describe("items.query ↔ pure evaluator parity", () => {
     { name: "board in", filter: (s) => [{ field: "board", op: "in", values: [s.ids.other.id] }] },
     { name: "provenance ai", filter: () => [{ field: "provenance", op: "in", values: ["ai"] }] },
     { name: "provenance locked", filter: () => [{ field: "provenance", op: "in", values: ["locked"] }] },
+    { name: "blocked: waits on an open ticket", filter: () => [{ field: "blocked", op: "in", values: ["yes"] }] },
+    { name: "not blocked: waits on nothing, or only on closed tickets", filter: () => [{ field: "blocked", op: "in", values: ["no"] }] },
+    { name: "not blocked, with another filter", filter: () => [{ field: "blocked", op: "not-in", values: ["yes"] }, { field: "status", op: "in", values: ["todo"] }] },
     { name: "title contains", filter: () => [{ field: "title", op: "contains", values: ["A"] }] },
     { name: "custom select in", filter: (s) => [{ field: s.ids.area.id, op: "in", values: [s.ids.web.id] }] },
     { name: "custom select in or empty", filter: (s) => [{ field: s.ids.area.id, op: "in", values: [s.ids.web.id, null] }] },
@@ -105,6 +114,17 @@ describe("items.query ↔ pure evaluator parity", () => {
       else expect(actual.length).toBe(all.length);
     });
   }
+
+  it("counts a ticket blocked only while something it waits on is neither done nor cancelled", async () => {
+    const s = await seed();
+    const titles = (values: string[]) => s.items.query({ projectId: s.project.id, filter: [{ field: "blocked", op: "in", values }], sortBy: [] }).map((i) => i.title).sort();
+    expect(titles(["yes"])).toEqual(["Epsilon audit", "delta cleanup"]);
+    // Beta finishing frees Epsilon; Delta still waits on Alpha.
+    s.items.update(s.project.id, s.created[1].id, { status: "done" }, "human");
+    expect(titles(["yes"])).toEqual(["delta cleanup"]);
+    s.items.update(s.project.id, s.created[0].id, { status: "cancelled" }, "human");
+    expect(titles(["yes"])).toEqual([]);
+  });
 
   it("unknown or unsortable fields are ignored rather than breaking the query", async () => {
     const s = await seed();

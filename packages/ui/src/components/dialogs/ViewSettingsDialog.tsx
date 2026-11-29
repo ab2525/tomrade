@@ -114,7 +114,8 @@ function ViewSettingsSheet({ open, onOpenChange }: { open: boolean; onOpenChange
           </p>
           <div className="vs-fields">
             {ws.fields
-              .filter((f) => f.id !== "title")
+              // Blocked is read from other tickets: a filter, not a column.
+              .filter((f) => f.id !== "title" && f.id !== "blocked")
               .map((f) => {
                 const on = shownFields.includes(f.id);
                 return (

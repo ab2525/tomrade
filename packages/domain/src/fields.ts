@@ -42,7 +42,7 @@ export interface FieldDef {
   unit?: "usd";
 }
 
-export type BuiltinFieldId = "title" | "status" | "workType" | "priority" | "epic" | "labels" | "board" | "updated" | "key" | "provenance";
+export type BuiltinFieldId = "title" | "status" | "workType" | "priority" | "epic" | "labels" | "board" | "updated" | "key" | "provenance" | "blocked";
 
 const PRIORITY_NAMES = ["None", "Low", "Medium", "High", "Urgent"];
 const STATUS_NAMES: Record<ItemStatus, string> = { backlog: "Backlog", todo: "To Do", doing: "Doing", verifying: "Verifying", done: "Done", cancelled: "Cancelled" };
@@ -84,6 +84,12 @@ export const BUILTIN_FIELDS: readonly FieldDef[] = [
   builtin("provenance", "Last write", "select", 8, {
     readonly: true,
     options: staticOptions(["human", "ai", "sync", "locked"], (p) => ({ human: "human", ai: "ai", sync: "sync", locked: "human-locked" })[p as Provenance]!)
+  }),
+  // Whether a ticket still waits on one that is neither done nor cancelled: read from the others, so only filtered by.
+  builtin("blocked", "Blocked", "select", 10, {
+    readonly: true,
+    options: staticOptions(["yes", "no"], (b) => (b === "yes" ? "Blocked" : "Not blocked")),
+    can: { filter: true, sort: false, group: false }
   })
 ];
 
@@ -97,11 +103,15 @@ export const EMPTY_KEY = "none";
 const provenanceOf = (item: Pick<Item, "humanLocked" | "updatedBy">): Provenance =>
   item.humanLocked ? "locked" : item.updatedBy.startsWith("ai:") ? "ai" : item.updatedBy.startsWith("sync:") ? "sync" : "human";
 
+/** Whether the ticket with this id is still open (neither done nor cancelled), for the fields read from other tickets. */
+export type OpenLookup = (id: string) => boolean;
+
 /**
  * The raw value of a field on an item, built-in or custom. Labels are the one
- * multi-valued field; everything else is a scalar or null.
+ * multi-valued field; everything else is a scalar or null. `blocked` needs
+ * `open` to read the tickets it waits on, and is null without it.
  */
-export function fieldValueOf(item: Item, fieldId: string): FieldValue | FieldValue[] | null {
+export function fieldValueOf(item: Item, fieldId: string, open?: OpenLookup): FieldValue | FieldValue[] | null {
   switch (fieldId) {
     case "title":
       return item.title;
@@ -123,6 +133,8 @@ export function fieldValueOf(item: Item, fieldId: string): FieldValue | FieldVal
       return item.keyNum;
     case "provenance":
       return provenanceOf(item);
+    case "blocked":
+      return open ? (item.blockedBy.some((id) => id !== item.id && open(id)) ? "yes" : "no") : null;
     default:
       return item.fields[fieldId] ?? null;
   }

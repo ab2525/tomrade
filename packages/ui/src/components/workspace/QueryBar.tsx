@@ -1,10 +1,10 @@
 import { useState, type ReactNode } from "react";
-import { EMPTY_KEY, fieldValueOf, type FieldDef, type FieldValue, type FilterClause, type FilterOp, type Item, type Priority, type SortKey, type ViewQuery } from "@tomradex/domain";
+import { EMPTY_KEY, fieldValueOf, type FieldDef, type FieldValue, type FilterClause, type FilterOp, type Item, type OpenLookup, type Priority, type SortKey, type ViewQuery } from "@tomradex/domain";
 import { Icon, type IconId } from "~/components/icons";
 import { Kbd, PriorityGlyph, StatusMark } from "~/components/ui/atoms";
 import { Menu, MenuActionItem, MenuCheckItem, MenuEmpty, MenuFoot, MenuHead, MenuRadioItem } from "~/components/ui/menu";
 import { Popover } from "~/components/ui/popover";
-import { FILTER_OP_LABEL, fieldLabel, isTicket, manualSortLabel, viewIcon } from "~/lib/domain";
+import { FILTER_OP_LABEL, fieldLabel, isTicket, manualSortLabel, openIn, viewIcon } from "~/lib/domain";
 import { useAllItems } from "~/lib/queries";
 import { useI18n } from "~/lib/i18n";
 import { ticketSearch, useTicketSearch, useWorkspace, type WorkspaceValue } from "./context";
@@ -42,9 +42,9 @@ function withClause(q: ViewQuery, index: number, clause: FilterClause | null): V
 }
 
 /** How many tickets carry `key` for the field — the count beside every option, so a filter never hides its cost. */
-function countFor(owned: Item[], def: FieldDef, key: string | null): number {
+function countFor(owned: Item[], def: FieldDef, key: string | null, open: OpenLookup): number {
   return owned.filter((i) => {
-    const raw = fieldValueOf(i, def.id);
+    const raw = fieldValueOf(i, def.id, open);
     if (key === null) return raw === null || (Array.isArray(raw) && raw.length === 0);
     return Array.isArray(raw) ? raw.map(String).includes(key) : raw !== null && String(raw) === key;
   }).length;
@@ -78,8 +78,9 @@ function ChoiceEditor({ def, onBack }: { def: FieldDef; onBack?: () => void }) {
   // Counted over every ticket while the list is open: an option only old done tickets carry is still offered.
   const all = useAllItems(ws.project.id);
   const owned = all.data?.filter(isTicket) ?? ws.owned;
-  const options = ws.optionsOf(def.id).map((o) => ({ key: o.key, name: o.name, count: countFor(owned, def, o.key) })).filter((o) => o.count > 0 || chosen.has(o.key));
-  const emptyCount = countFor(owned, def, null);
+  const open = openIn(all.data ?? ws.owned);
+  const options = ws.optionsOf(def.id).map((o) => ({ key: o.key, name: o.name, count: countFor(owned, def, o.key, open) })).filter((o) => o.count > 0 || chosen.has(o.key));
+  const emptyCount = countFor(owned, def, null, open);
   const withEmpty = ws.groupSpace(def.id).includes(EMPTY_KEY) && (emptyCount > 0 || chosen.has(EMPTY_KEY));
 
   const toggle = (key: string) => {
