@@ -103,6 +103,11 @@ export interface WorkflowSpec<I = unknown, S = unknown> {
   accepts?: "options" | "text";
   /** Offered only to engines without a model (Engine.literal); a model holds this conversation itself, in the user's language. */
   literal?: boolean;
+  /**
+   * The person's answer settles it: once it finishes on that answer, the run ends there and the engine is not handed
+   * the answer as a message. For a workflow Tomrade asks on its own, whose answer leaves the agent nothing to do.
+   */
+  settles?: boolean;
 }
 
 /**

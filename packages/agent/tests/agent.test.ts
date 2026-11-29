@@ -463,6 +463,7 @@ describe("dependencies after ticket changes", () => {
   it("asks once whether to add what the worker proposes after a turn that creates tickets, and applies it as its own revertible run", async () => {
     const reviews: string[] = [];
     const planned: string[] = [];
+    const told: string[] = [];
     const respond = (system: string, user: string) => {
       if (system.includes("You decompose")) {
         planned.push(system);
@@ -474,8 +475,10 @@ describe("dependencies after ticket changes", () => {
       }
       return { duplicates: [], related: [] };
     };
-    const script = (_req: ChatRequest, step: number): FakeTurn =>
-      step === 0 ? { toolCalls: [{ name: "plan_and_apply", args: { requirement: "A life log app", rootTitle: "Life log" } }] } : { text: "Planned." };
+    const script = (req: ChatRequest, step: number): FakeTurn => {
+      told.push(JSON.stringify(req.messages.at(-1)));
+      return step === 0 ? { toolCalls: [{ name: "plan_and_apply", args: { requirement: "A life log app", rootTitle: "Life log" } }] } : { text: "Planned." };
+    };
     const { ctx, agent, items, project } = await boot(script, respond);
     const thread = agent.newThread(project.id);
     const first = agent.send(project.id, thread.id, { kind: "text", text: "plan it" });
@@ -494,9 +497,13 @@ describe("dependencies after ticket changes", () => {
     expect(pending.question.text).toContain(`+ ${model.key} Define the record… → ${view.key} Show the chronicle… — The view reads the model.`);
     expect(pending.question.options).toEqual(["Update now", "Not now"]);
 
+    const asked = told.length;
     const second = agent.send(project.id, thread.id, { kind: "answer", questionId: pending.question.id, value: "Update now" });
     const applied = await settled(ctx, project.id, second.runId);
     expect(byTitle("Define the record model").blocks).toEqual([view.id]);
+    // The answer settles it: the agent, which never asked, is not handed a bare "Update now" to guess at.
+    expect(told).toHaveLength(asked);
+    expect(agent.store.messages(project.id, thread.id).filter((m) => m.runId === second.runId).map((m) => m.block.type)).not.toContain("text");
     // The edit is the answer's run: counted, revertible, and not itself a change that asks again.
     expect(applied).toMatchObject({ status: "done", changes: 1 });
     expect(reviews).toHaveLength(1);
@@ -513,7 +520,9 @@ describe("dependencies after ticket changes", () => {
       return { add: [{ prerequisite: keyIn(user, "New sync design"), dependent: ids.shipKey, reason: "Sync ships on the new design." }] };
     };
     let ids = { old: "", shipKey: "" };
+    let turns = 0;
     const script = (_req: ChatRequest, step: number): FakeTurn => {
+      turns += 1;
       if (step === 0) return { toolCalls: [{ name: "find_similar", args: { title: "New sync design" } }] };
       if (step === 1) return { toolCalls: [{ name: "change_status", args: { id: ids.old, status: "cancelled" } }, { name: "create_item", args: { title: "New sync design" } }] };
       if (step === 2) return { toolCalls: [{ name: "ask_user", args: { question: "Anything else?", options: ["No"] } }] };
@@ -536,7 +545,16 @@ describe("dependencies after ticket changes", () => {
     expect(reviews[0]).toContain(`cancelled: ${old.key} "Old sync design" (it blocked ${ship.key})`);
     const replacement = items.list({ projectId: project.id }).find((i) => i.title === "New sync design")!;
     expect(reviews[0]).toContain(`created: ${replacement.key} "New sync design"`);
-    expect(agent.thread(project.id, thread.id).pending!.question.text).toContain(`+ ${replacement.key} New sync design → ${ship.key} Ship sync`);
+    const offered = agent.thread(project.id, thread.id).pending!;
+    expect(offered.question.text).toContain(`+ ${replacement.key} New sync design → ${ship.key} Ship sync`);
+
+    // Not now drops the proposal, and that too is the end of it: nothing changes, and the agent is not woken.
+    const before = turns;
+    const declined = agent.send(project.id, thread.id, { kind: "answer", questionId: offered.question.id, value: "Not now" });
+    expect((await settled(ctx, project.id, declined.runId)).status).toBe("done");
+    expect(turns).toBe(before);
+    expect(items.get(project.id, replacement.id)!.blocks).toEqual([]);
+    expect(agent.thread(project.id, thread.id).pending).toBeNull();
   });
 
   it("says why a check asked for by name could not run, instead of reading as nothing to change", async () => {

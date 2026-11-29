@@ -2195,6 +2195,10 @@ export class Agent extends Service implements AgentReader {
         result = { stop: "asked" };
         return;
       }
+      if (routed === "settled") {
+        result = { stop: "end" };
+        return;
+      }
       await this.refreshProjectPlaybooks(rc.projectId);
       if (!rc.thread.execution && this.ticketOf(rc.thread)?.workType === "general") throw new Error("Start General work from the ticket to bind its delivery and playbook before executing");
       if (rc.thread.execution) {
@@ -2311,9 +2315,10 @@ export class Agent extends Service implements AgentReader {
    * workflow resumes deterministically, an engine's own question is simply
    * cleared so the engine reads the answer. Off-script input leaves the
    * question standing and hands the turn to the engine, which sees it in
-   * `TurnInput.pending` and holds resume_workflow / cancel_workflow.
+   * `TurnInput.pending` and holds resume_workflow / cancel_workflow. A workflow
+   * that `settles` ends the run once it finishes on the answer.
    */
-  private async routePending(rc: RunCtx, input: UserInput): Promise<"engine" | "suspended"> {
+  private async routePending(rc: RunCtx, input: UserInput): Promise<"engine" | "suspended" | "settled"> {
     const pending = this.store.pending(rc.projectId, rc.threadId);
     if (!pending) return "engine";
     const value = input.kind === "answer" ? input.value : input.kind === "text" ? input.text : "";
@@ -2340,7 +2345,7 @@ export class Agent extends Service implements AgentReader {
       return "engine";
     }
     const outcome = await this.asRun(rc, () => this.driveWorkflow(spec, pending.step!, spec.state.parse(pending.state), value, rc));
-    return isSuspended(outcome) ? "suspended" : "engine";
+    return isSuspended(outcome) ? "suspended" : spec.settles ? "settled" : "engine";
   }
 
   private startWorkflow(spec: WorkflowSpec, args: unknown, rc: RunCtx): Promise<unknown> {

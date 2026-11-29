@@ -248,6 +248,8 @@ export default {
       state: z.object({ runIds: z.array(z.string()), full: z.boolean(), proposal: z.object({ add: z.array(edit), remove: z.array(edit) }).nullable(), apply: z.string() }),
       entry: "review",
       accepts: "options",
+      // Update now applies the links itself and Not now drops them: the agent, which never asked, is not woken for either.
+      settles: true,
       start(input, io) {
         const runIds = input.runIds ?? [...(owed.get(io.run.threadId) ?? []), io.run.id];
         owed.delete(io.run.threadId);
