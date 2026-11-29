@@ -1,4 +1,4 @@
-import { useDeferredValue, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useDeferredValue, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Compartment, EditorState, type Extension } from "@codemirror/state";
 import { Decoration, EditorView, MatchDecorator, ViewPlugin, keymap, placeholder, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
@@ -10,10 +10,12 @@ import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/sea
 import type { FileContent, SaveResult } from "@tomradex/files";
 import { decodeHref, isNotePath, linkTarget, noteName } from "@tomradex/notes/syntax";
 import { Icon } from "~/components/icons";
+import { ContextMenu, ContextMenuActionItem, ContextMenuSeparator } from "~/components/ui/menu";
 import { invoke, logQuietly } from "~/lib/api";
 import { editorTheme, markdownHighlight } from "~/lib/editorStyle";
 import { nameOf, parentOf } from "~/lib/files";
 import { useI18n } from "~/lib/i18n";
+import { pinnedTop, scrollParent, watchScroller, type LineNav } from "~/lib/lineNav";
 import { freeCopyName } from "~/lib/notes";
 import { errorSpec, useToast } from "~/lib/toast";
 
@@ -90,6 +92,43 @@ function along(points: [number, number][], x: number): number {
   return y0 + (y1 - y0) * Math.min(1, Math.max(0, (x - x0) / Math.max(1e-6, x1 - x0)));
 }
 
+/** What a right-click in the text offers first: the clipboard, on the selection as it stands when the menu opens. */
+function ClipboardItems({ view }: { view: RefObject<EditorView | null> }) {
+  const { t } = useI18n();
+  const editor = view.current;
+  if (!editor) return null;
+  const { from, to, empty } = editor.state.selection.main;
+  const copy = () => navigator.clipboard.writeText(editor.state.sliceDoc(from, to)).catch(logQuietly("notes.copy"));
+  const put = (text: string, userEvent: string) => {
+    editor.dispatch({ ...editor.state.replaceSelection(text), userEvent, scrollIntoView: true });
+    editor.focus();
+  };
+  return (
+    <>
+      <ContextMenuActionItem icon={<Icon name="i-cut" size={13} />} name={t("files.cut")} disabled={empty} onSelect={() => void copy().then(() => put("", "delete.cut"))} />
+      <ContextMenuActionItem icon={<Icon name="i-copy" size={13} />} name={t("files.copy")} disabled={empty} onSelect={() => void copy()} />
+      <ContextMenuActionItem
+        icon={<Icon name="i-paste" size={13} />}
+        name={t("files.paste")}
+        onSelect={() =>
+          void navigator.clipboard
+            .readText()
+            .then((text) => put(normalize(text), "input.paste"))
+            .catch(logQuietly("notes.paste"))
+        }
+      />
+      <ContextMenuActionItem
+        icon={null}
+        name={t("files.selectAll")}
+        onSelect={() => {
+          editor.dispatch({ selection: { anchor: 0, head: editor.state.doc.length } });
+          editor.focus();
+        }}
+      />
+    </>
+  );
+}
+
 export interface NoteEditorProps {
   projectId: string;
   content: FileContent;
@@ -102,6 +141,10 @@ export interface NoteEditorProps {
   autoFocus?: boolean;
   /** The file rendered from the text being written, shown beside the editor; the two keep each other's place. */
   preview?: (text: string) => ReactNode;
+  /** Handed the text by its lines while the editor shows it, for a minimap and an outline to steer by. */
+  onNav?: (nav: LineNav | null) => void;
+  /** More rows for the editor's right-click menu, after its own. */
+  menu?: ReactNode;
 }
 
 /**
@@ -110,7 +153,7 @@ export interface NoteEditorProps {
  * that would land over somebody else's (an agent, a sync, Finder) stops and
  * asks instead. A change from elsewhere while nothing is unsaved just shows up.
  */
-export function NoteEditor({ projectId, content, paths, tags, resolve, onOpenLink, onState, autoFocus, preview }: NoteEditorProps) {
+export function NoteEditor({ projectId, content, paths, tags, resolve, onOpenLink, onState, autoFocus, preview, onNav, menu }: NoteEditorProps) {
   const { t: tr } = useI18n();
   const toast = useToast();
   const host = useRef<HTMLDivElement>(null);
@@ -126,6 +169,7 @@ export function NoteEditor({ projectId, content, paths, tags, resolve, onOpenLin
   const latest = useRef({ paths, tags, resolve, onOpenLink, onState, split });
   latest.current = { paths, tags, resolve, onOpenLink, onState, split };
   const marks = useRef(new Compartment());
+  const navListeners = useRef(new Set<(textChanged: boolean) => void>());
   const path = content.path;
   // Links, tags and their completion are a note's; any other text is just text.
   const note = isNotePath(path);
@@ -260,6 +304,7 @@ export function NoteEditor({ projectId, content, paths, tags, resolve, onOpenLin
         }),
         EditorView.updateListener.of((update) => {
           if (!update.docChanged) return;
+          for (const listener of navListeners.current) listener(true);
           const text = update.state.doc.toString();
           if (latest.current.split) redraw(text);
           const dirty = text !== base.current.text;
@@ -284,6 +329,43 @@ export function NoteEditor({ projectId, content, paths, tags, resolve, onOpenLin
     // One editor per file; the parent keys it by path.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // The text by its lines, measured against whichever pane scrolls it: its own beside a preview, the screen's otherwise.
+  useEffect(() => {
+    const editor = view.current;
+    const scroller = host.current && scrollParent(host.current);
+    if (!onNav || !editor || !scroller) return;
+    const edge = () => scroller.getBoundingClientRect().top + pinnedTop(scroller);
+    const lineAt = (y: number) => {
+      const block = editor.lineBlockAtHeight(y - editor.documentTop);
+      const part = Math.min(1, Math.max(0, (y - editor.documentTop - block.top) / Math.max(1, block.height)));
+      return editor.state.doc.lineAt(block.from).number - 1 + part;
+    };
+    const listeners = navListeners.current;
+    const nav: LineNav = {
+      text: () => editor.state.doc.toString(),
+      lines: () => editor.state.doc.lines,
+      visible: () => ({ from: lineAt(edge()), to: lineAt(scroller.getBoundingClientRect().bottom) }),
+      reveal: (line) => {
+        // Steering is the editor's doing, so a preview beside it follows.
+        lead.current = "edit";
+        const doc = editor.state.doc;
+        const at = doc.line(Math.min(doc.lines, Math.max(1, Math.floor(line) + 1)));
+        const pos = at.from + Math.round(at.length * Math.min(1, Math.max(0, line - (at.number - 1))));
+        editor.dispatch({ effects: EditorView.scrollIntoView(pos, { y: "start", yMargin: pinnedTop(scroller) }) });
+      },
+      watch: (onChange) => {
+        listeners.add(onChange);
+        const off = watchScroller(scroller, editor.dom, () => onChange(false));
+        return () => {
+          listeners.delete(onChange);
+          off();
+        };
+      }
+    };
+    onNav(nav);
+    return () => onNav(null);
+  }, [split, onNav]);
 
   // Links that start or stop resolving as files come and go.
   useEffect(() => {
@@ -407,7 +489,11 @@ export function NoteEditor({ projectId, content, paths, tags, resolve, onOpenLin
             )}
           </div>
         )}
-        <div ref={host} className="note-editor-host" />
+        <ContextMenu label={nameOf(path)} trigger={<div ref={host} className="note-editor-host" />}>
+          <ClipboardItems view={view} />
+          {menu && <ContextMenuSeparator />}
+          {menu}
+        </ContextMenu>
       </div>
       {preview && (
         <div ref={previewPane} className="note-pane note-pane-preview" data-testid="note-preview">

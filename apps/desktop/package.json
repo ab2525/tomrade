@@ -26,6 +26,7 @@
     "dump-config": "electron . --dump-config",
     "test:files": "electron scripts/files-check.mjs",
     "test:notes": "electron scripts/notes-check.mjs",
+    "test:file-reading": "electron scripts/file-reading-check.mjs",
     "test:archived-thread": "electron scripts/archived-thread-check.mjs",
     "test:agent-panel": "electron scripts/agent-panel-check.mjs",
     "test:start-batch": "electron scripts/start-batch-check.mjs",

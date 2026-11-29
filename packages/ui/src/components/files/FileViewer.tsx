@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { FileContent } from "@tomradex/files";
 import { Spacer } from "~/components/ui/atoms";
 import { formatSize, isRenderable } from "~/lib/files";
 import { useI18n } from "~/lib/i18n";
+import { domLineNav, type LineNav } from "~/lib/lineNav";
 import { decodeHref } from "@tomradex/notes/syntax";
 import { renderMarkdown, type LinkResolver } from "~/lib/markdown";
 import { openExternal } from "~/lib/shell";
@@ -35,7 +36,43 @@ function withImages(html: string, images: Record<string, string>): { html: strin
   return { html: tpl.innerHTML, wanted: [...wanted] };
 }
 
-function Markdown({ text, linking, lines }: { text: string; linking?: NoteLinking; lines?: boolean }) {
+/** How many lines of plain text share one element: enough of them to find a line's place on screen quickly. */
+const TEXT_RUN = 50;
+
+/** Offers the text under `root` to whoever steers by its lines, for as long as it shows. */
+function useLineNav(root: RefObject<HTMLElement | null>, text: string, onNav: ((nav: LineNav | null) => void) | undefined): void {
+  useEffect(() => {
+    const nav = onNav && root.current ? domLineNav(root.current, text) : null;
+    if (!onNav || !nav) return;
+    onNav(nav);
+    return () => onNav(null);
+  }, [root, text, onNav]);
+}
+
+/** Plain text, in runs that each say which line they start on. */
+function PlainText({ text, onNav }: { text: string; onNav?: (nav: LineNav | null) => void }) {
+  const root = useRef<HTMLPreElement>(null);
+  const runs = useMemo(() => {
+    const lines = text.split("\n");
+    const out: { line: number; text: string }[] = [];
+    for (let i = 0; i < lines.length; i += TEXT_RUN) out.push({ line: i + 1, text: lines.slice(i, i + TEXT_RUN).join("\n") + (i + TEXT_RUN < lines.length ? "\n" : "") });
+    return out;
+  }, [text]);
+  useLineNav(root, text, onNav);
+  return (
+    <pre ref={root} className="text-view">
+      {runs.map((run) => (
+        <span key={run.line} data-line={run.line}>
+          {run.text}
+        </span>
+      ))}
+    </pre>
+  );
+}
+
+function Markdown({ text, linking, lines, onNav }: { text: string; linking?: NoteLinking; lines?: boolean; onNav?: (nav: LineNav | null) => void }) {
+  const root = useRef<HTMLElement>(null);
+  useLineNav(root, text, onNav);
   // Inline HTML in the markdown goes through the same sanitizer as the rendered tree.
   const base = useMemo(() => renderMarkdown(text, linking?.resolve, { lines }), [text, linking?.resolve, lines]);
   const [images, setImages] = useState<Record<string, string>>({});
@@ -57,6 +94,7 @@ function Markdown({ text, linking, lines }: { text: string; linking?: NoteLinkin
   }, [wantedKey]);
   return (
     <article
+      ref={root}
       className="md-view body-prose"
       dangerouslySetInnerHTML={{ __html: html }}
       onClick={(e) => {
@@ -80,20 +118,34 @@ function Markdown({ text, linking, lines }: { text: string; linking?: NoteLinkin
  * HTML in a sandbox, SVG and images as pictures, everything else as text —
  * with a switch to the source where rendering hides it, unless the screen
  * around it offers editing instead (`switch={false}`). `lines` tags markdown
- * blocks with their source lines, for a preview that follows an editor.
+ * blocks with their source lines, for a preview that follows an editor; `onNav`
+ * is handed the text by its lines while it shows as text or as markdown, and
+ * null for a kind that has no lines to steer by.
  */
-export function FileViewer({ content, linking, switch: showSwitch = true, lines }: { content: FileContent; linking?: NoteLinking; switch?: boolean; lines?: boolean }) {
+export function FileViewer({
+  content,
+  linking,
+  switch: showSwitch = true,
+  lines,
+  onNav
+}: {
+  content: FileContent;
+  linking?: NoteLinking;
+  switch?: boolean;
+  lines?: boolean;
+  onNav?: (nav: LineNav | null) => void;
+}) {
   const { t } = useI18n();
   const [source, setSource] = useState(false);
   const renderable = isRenderable(content);
   const body = (() => {
     if (content.encoding === "utf8") {
       if (renderable && (!source || !showSwitch)) {
-        if (content.mime === "text/markdown") return <Markdown text={content.body} linking={linking} lines={lines} />;
+        if (content.mime === "text/markdown") return <Markdown text={content.body} linking={linking} lines={lines || !!onNav} onNav={onNav} />;
         if (content.mime === "text/html") return <iframe className="html-view" sandbox="allow-scripts" srcDoc={framed(content.body)} title={content.name} />;
         return <img className="image-view" src={`data:image/svg+xml;utf8,${encodeURIComponent(content.body)}`} alt={content.name} />;
       }
-      return <pre className="text-view">{content.body}</pre>;
+      return <PlainText text={content.body} onNav={onNav} />;
     }
     if (content.mime.startsWith("image/") && content.body) return <img className="image-view" src={`data:${content.mime};base64,${content.body}`} alt={content.name} />;
     return (

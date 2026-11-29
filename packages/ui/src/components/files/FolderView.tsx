@@ -1,11 +1,12 @@
 import { useRef, useState, type DragEvent, type ReactNode } from "react";
 import type { ConflictChoice, FileConflict, FileEntry, FilesStatus } from "@tomradex/files";
 import { Icon } from "~/components/icons";
-import { SyncContextActions, SyncMark, SyncScopeSummary, SyncSelect, type SyncActions } from "./SyncPolicy";
-import { AgentContextActions, AgentMark, AgentSelect, type AgentActions } from "./AgentPolicy";
+import { SyncMark, SyncScopeSummary, SyncSelect, type SyncActions } from "./SyncPolicy";
+import { AgentMark, AgentSelect, type AgentActions } from "./AgentPolicy";
+import { EntryMenuItems, type EntryCommands, type HostAction } from "./EntryMenu";
 import { Tag } from "~/components/ui/atoms";
 import { Collapse } from "~/components/ui/collapse";
-import { ContextMenu, ContextMenuActionItem } from "~/components/ui/menu";
+import { ContextMenu } from "~/components/ui/menu";
 import { useWorkspace } from "~/components/workspace/context";
 import { agoLabel } from "~/lib/domain";
 import { FILES_DRAG_MIME, formatSize, parentOf, useResolveAllConflicts, type FilesClipboardEntry } from "~/lib/files";
@@ -138,6 +139,8 @@ export function FolderView({
   onPasteInto,
   onDeleteMany,
   onMoveInto,
+  onEntryAction,
+  commands,
   dragOver,
   onDragOverChange,
   syncActions,
@@ -158,6 +161,9 @@ export function FolderView({
   onPasteInto: (dir: string) => void;
   onDeleteMany: (paths: string[]) => void;
   onMoveInto: (paths: string[], dir: string) => void;
+  /** A row's right-click menu asking for something this screen's head carries out. */
+  onEntryAction: (action: HostAction, entry: FileEntry, paths: string[]) => void;
+  commands: EntryCommands;
   dragOver: boolean;
   onDragOverChange: (over: boolean) => void;
   syncActions: SyncActions;
@@ -291,12 +297,7 @@ export function FolderView({
                   </tr>
                 }
               >
-                <ContextMenuActionItem icon={<Icon name="i-cut" size={13} />} name={t("files.cut")} onSelect={() => onCut(targetsFor(e.path))} />
-                <ContextMenuActionItem icon={<Icon name="i-copy" size={13} />} name={t("files.copy")} onSelect={() => onCopy(targetsFor(e.path))} />
-                {e.kind === "dir" && clipboardEntry && <ContextMenuActionItem icon={<Icon name="i-paste" size={13} />} name={t("files.paste")} onSelect={() => onPasteInto(e.path)} />}
-                <SyncContextActions actions={syncActions} paths={targetsFor(e.path)} entry={e} />
-                <AgentContextActions actions={agentActions} paths={targetsFor(e.path)} entry={e} />
-                <ContextMenuActionItem icon={<Icon name="i-trash" size={13} />} name={t("files.delete")} onSelect={() => onDeleteMany(targetsFor(e.path))} />
+                <EntryMenuItems entry={e} paths={targetsFor(e.path)} commands={commands} clipboard={!!clipboardEntry} on={onEntryAction} syncActions={syncActions} agentActions={agentActions} />
               </ContextMenu>
             ))}
           </tbody>

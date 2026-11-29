@@ -82,6 +82,8 @@
   position: static; top: auto; left: auto; right: auto;
   max-height: min(324px, var(--radix-dropdown-menu-content-available-height, 324px));
 }
+/* a right-click menu shows all of its rows where the window has the room */
+.menu.is-floating.is-context { max-height: var(--radix-context-menu-content-available-height, 80vh); }
 .menu-row[data-highlighted] { background: var(--surface-warm); color: var(--fg); }
 .menu-row[data-highlighted] .m-sub,
 .menu-row[data-highlighted] .m-count { color: var(--muted); }

@@ -109,6 +109,9 @@ const run = async () => {
       return true;
     })()`);
   const menuItemNames = () => $(`[...document.querySelectorAll('.menu.is-floating .menu-row .m-name')].map((n) => n.textContent).join('|')`);
+  // What a row's menu does to the entry itself; the rows that go by its kind are file-reading-check's.
+  const BY_KIND = ["Open", "Edit", "New note", "New folder", "Add files…", "Rename…", "Duplicate", "Copy path", "Copy relative path", "Copy wiki link", "Copy image", "Reveal in Finder", "Open with default app", "Add to a ticket…"];
+  const entryMenuNames = async () => (await menuItemNames()).split("|").filter((name) => !BY_KIND.includes(name)).join("|");
   // Toasts append to the end of the stack, so the newest one is the last ".toast" in the DOM; its body leaves out any Undo button.
   const lastToast = () => $(`[...document.querySelectorAll('.toast .toast-body')].at(-1)?.textContent ?? null`);
 
@@ -232,7 +235,7 @@ const run = async () => {
   const topId = (await ctx.files.read(project.id, "incoming/top.md"))?.fileId;
   await rightClick('[data-testid="file-table"] .file-row[data-file="incoming/top.md"]');
   await wait(() => has(".menu.is-floating"), "row context menu");
-  check("a file row's menu offers cut, copy, both policy changes and delete but no paste", (await menuItemNames()) === "Cut|Copy|Keep local|Keep out of the index|Delete…");
+  check("a file row's menu offers cut, copy, both policy changes and delete but no paste", (await entryMenuNames()) === "Cut|Copy|Keep local|Keep out of the index|Delete…");
   await sleep(300);
   await shot("files-03b-context-menu");
   await clickMenuItem("Cut");
@@ -279,13 +282,13 @@ const run = async () => {
   await wait(() => has('[data-testid="files-sharing"]'), "root again");
   await rightClick('.side-file-row-container[data-file="docs"]');
   await wait(() => has(".menu.is-floating"), "tree context menu");
-  check("a tree folder's menu offers cut, copy, both policy changes and delete, and paste only once something is copied", (await menuItemNames()) === "Cut|Copy|Keep local|Keep out of the index|Delete…");
+  check("a tree folder's menu offers cut, copy, both policy changes and delete, and paste only once something is copied", (await entryMenuNames()) === "Cut|Copy|Keep local|Keep out of the index|Delete…");
   await clickMenuItem("Copy");
   await $(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));true`);
   await sleep(200);
   await rightClick('.side-file-row-container[data-file="incoming"]');
   await wait(() => has(".menu.is-floating"), "tree context menu with paste");
-  check("once something is copied, a folder's menu offers to paste it", (await menuItemNames()) === "Cut|Copy|Paste|Keep local|Keep out of the index|Delete…");
+  check("once something is copied, a folder's menu offers to paste it", (await entryMenuNames()) === "Cut|Copy|Paste|Keep local|Keep out of the index|Delete…");
   await $(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));true`);
   await sleep(200);
   await wait(() => has(".side-files-paste"), "tree paste button appears");
@@ -491,7 +494,7 @@ const run = async () => {
     await click(".files-selection-bar .sel-clear");
     await rightClick(row("private/draft.txt"));
     await wait(() => has(".menu.is-floating"), "exception row menu");
-    check("an exception's menu offers only what would change it", (await menuItemNames()) === "Cut|Copy|Keep local|Inherit from parent|Keep out of the index|Delete…");
+    check("an exception's menu offers only what would change it", (await entryMenuNames()) === "Cut|Copy|Keep local|Inherit from parent|Keep out of the index|Delete…");
     await clickMenuItem("Inherit from parent");
     await acceptReview();
     await expectSync("private/draft.txt", "local", "default");
@@ -500,7 +503,7 @@ const run = async () => {
     await navigateSync("");
     await rightClick(row("private"));
     await wait(() => has(".menu.is-floating"), "sync folder context menu");
-    check("a folder's menu offers only what would change it", (await menuItemNames()) === "Cut|Copy|Shared|Keep out of the index|Delete…");
+    check("a folder's menu offers only what would change it", (await entryMenuNames()) === "Cut|Copy|Shared|Keep out of the index|Delete…");
     await $(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));true`);
     await navigateSync("private");
     // Nothing shared leaves the remote here, so nothing asks.

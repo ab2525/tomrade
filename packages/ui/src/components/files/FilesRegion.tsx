@@ -34,6 +34,7 @@ import { pathForFile, pickFiles, reveal, revealLabel } from "~/lib/shell";
 import { errorSpec, readableError, useToast } from "~/lib/toast";
 import { useNotesEnabled } from "~/lib/notes";
 import { AttachToTicketDialog } from "./AttachToTicketDialog";
+import { useEntryCommands, type HostAction } from "./EntryMenu";
 import { FileView } from "./FileView";
 import { FileViewer } from "~/components/onDemand";
 import { FolderView } from "./FolderView";
@@ -192,18 +193,22 @@ export function FilesRegion({ path, onOpenSharing }: { path: string; onOpenShari
   const [renaming, setRenaming] = useState(false);
   const [deleteTargets, setDeleteTargets] = useState<string[] | null>(null);
   const [deletingBusy, setDeletingBusy] = useState(false);
-  const [newFolder, setNewFolder] = useState(false);
-  const [newNote, setNewNote] = useState(false);
-  const [attaching, setAttaching] = useState(false);
+  // The folder a new folder or note is being named in ("" is the top), the listed row being renamed, the file going to a ticket.
+  const [newFolder, setNewFolder] = useState<string | null>(null);
+  const [newNote, setNewNote] = useState<string | null>(null);
+  const [renamingRow, setRenamingRow] = useState<string | null>(null);
+  const [attaching, setAttaching] = useState<string | null>(null);
+  const commands = useEntryCommands(projectId);
   const [dragOver, setDragOver] = useState(false);
   const notesOn = useNotesEnabled();
   const noteActions = useNoteActions();
   useEffect(() => {
     setRenaming(false);
     setDeleteTargets(null);
-    setNewFolder(false);
-    setNewNote(false);
-    setAttaching(false);
+    setNewFolder(null);
+    setNewNote(null);
+    setRenamingRow(null);
+    setAttaching(null);
     setDragOver(false);
   }, [path]);
 
@@ -225,15 +230,15 @@ export function FilesRegion({ path, onOpenSharing }: { path: string; onOpenShari
       onSuccess: (next) => toast({ body: t("files.syncedToast", { label: STATE[next.state].label.toLowerCase() }) }),
       onError: (error) => toast(errorSpec(error))
     });
-  const addFiles = async (kind: "files" | "folders" = "files") => {
+  const addFiles = async (kind: "files" | "folders" = "files", into = dir) => {
     const chosen = await pickFiles(t(kind === "folders" ? "files.pickFolderTitle" : "files.pickFilesTitle"), t("files.pickFilesButton"), kind);
     if (!chosen?.length) return;
     importFiles.mutate(
-      { dir, sources: chosen },
+      { dir: into, sources: chosen },
       {
         onSuccess: (added) => {
           const one = added.length === 1 ? added[0]! : null;
-          toast({ body: one ? t(one.kind === "dir" ? "files.addedFolderToast" : "files.addedOneToast", { name: one.name }) : t("files.addedToast", { n: added.length, dir: dir || t("files.home") }) });
+          toast({ body: one ? t(one.kind === "dir" ? "files.addedFolderToast" : "files.addedOneToast", { name: one.name }) : t("files.addedToast", { n: added.length, dir: into || t("files.home") }) });
         },
         onError: (error) => toast(errorSpec(error))
       }
@@ -253,25 +258,26 @@ export function FilesRegion({ path, onOpenSharing }: { path: string; onOpenShari
       }
     );
   };
-  const rename = (name: string) => {
-    const to = parentOf(path) ? `${parentOf(path)}/${name}` : name;
+  const rename = (from: string, name: string) => {
+    const to = parentOf(from) ? `${parentOf(from)}/${name}` : name;
     move.mutate(
-      { from: path, to },
+      { from, to },
       {
         onSuccess: () => {
           setRenaming(false);
-          ws.openFile(to);
+          setRenamingRow(null);
+          if (from === path) ws.openFile(to);
           toast({ body: t("files.renamedToast", { name }) });
         },
         onError: (error) => toast(errorSpec(error))
       }
     );
   };
-  const createFolder = (name: string) => {
-    const target = dir ? `${dir}/${name}` : name;
+  const createFolder = (into: string, name: string) => {
+    const target = into ? `${into}/${name}` : name;
     mkdir.mutate(target, {
       onSuccess: () => {
-        setNewFolder(false);
+        setNewFolder(null);
         ws.openFile(target);
         toast({ body: t("files.createdFolderToast", { name }) });
       },
@@ -320,6 +326,17 @@ export function FilesRegion({ path, onOpenSharing }: { path: string; onOpenShari
       })
       .catch((error) => toast(errorSpec(error)));
   };
+  const onEntry = (action: HostAction, entry: FileEntry, paths: string[]) => {
+    if (action === "cut") return clipboard.cut(paths);
+    if (action === "copy") return clipboard.copy(paths);
+    if (action === "paste") return runPaste(entry.path);
+    if (action === "delete") return setDeleteTargets(paths);
+    if (action === "rename") return setRenamingRow(entry.path);
+    if (action === "attach") return setAttaching(entry.path);
+    if (action === "newNote") return setNewNote(entry.path);
+    if (action === "newFolder") return setNewFolder(entry.path);
+    void addFiles("files", entry.path);
+  };
   const moveInto = (paths: string[], target: string) => {
     pasteFiles({ projectId, mode: "cut", paths }, target, existing)
       .then(({ count, name }) => {
@@ -352,14 +369,14 @@ export function FilesRegion({ path, onOpenSharing }: { path: string; onOpenShari
                   onKeyDown={(e) => {
                     if (isCommitKey(e)) {
                       const name = (e.target as HTMLInputElement).value.trim();
-                      if (name) rename(name);
+                      if (name) rename(path, name);
                       else setRenaming(false);
                     }
                     if (isCancelKey(e)) setRenaming(false);
                   }}
                   onBlur={(e) => {
                     const name = e.target.value.trim();
-                    if (name && name !== segment) rename(name);
+                    if (name && name !== segment) rename(path, name);
                     else setRenaming(false);
                   }}
                 />
@@ -402,9 +419,9 @@ export function FilesRegion({ path, onOpenSharing }: { path: string; onOpenShari
                 </button>
               }
             >
-              <MenuActionItem icon={<Icon name="i-pen" size={13} />} name={t("notes.newNote")} onSelect={() => setNewNote(true)} />
+              <MenuActionItem icon={<Icon name="i-pen" size={13} />} name={t("notes.newNote")} onSelect={() => setNewNote(dir)} />
               {notesOn && <MenuActionItem icon={<Icon name="i-calendar" size={13} />} name={t("notes.today")} onSelect={() => void noteActions.openToday()} />}
-              <MenuActionItem icon={<Icon name="i-plus" size={13} />} name={t("files.newFolder")} onSelect={() => setNewFolder(true)} />
+              <MenuActionItem icon={<Icon name="i-plus" size={13} />} name={t("files.newFolder")} onSelect={() => setNewFolder(dir)} />
               <MenuActionItem icon={<Icon name="i-file" size={13} />} name={t("files.addFiles")} onSelect={() => void addFiles("files")} />
               <MenuActionItem icon={<Icon name="i-folder" size={13} />} name={t("files.addFolder")} onSelect={() => void addFiles("folders")} />
             </Menu>
@@ -422,7 +439,7 @@ export function FilesRegion({ path, onOpenSharing }: { path: string; onOpenShari
               <button type="button" className="btn btn-icon files-copy" data-tip={t("files.copy")} data-tip-side="bottom" aria-label={t("files.copy")} onClick={() => clipboard.copy([path])}>
                 <Icon name="i-copy" size={14} />
               </button>
-              <button type="button" className="btn btn-icon" data-tip={t(status.data?.versionless ? "files.attachNeedsGit" : "files.attachToTicket")} data-tip-side="bottom" aria-label={t("files.attachToTicket")} disabled={!!status.data?.versionless} onClick={() => setAttaching(true)}>
+              <button type="button" className="btn btn-icon" data-tip={t(status.data?.versionless ? "files.attachNeedsGit" : "files.attachToTicket")} data-tip-side="bottom" aria-label={t("files.attachToTicket")} disabled={!!status.data?.versionless} onClick={() => setAttaching(path)}>
                 <Icon name="i-tag" size={14} />
               </button>
             </>
@@ -458,18 +475,22 @@ export function FilesRegion({ path, onOpenSharing }: { path: string; onOpenShari
           <span>{t("files.elsewhere", { folders: status.data.elsewhere.join(", ") })}</span>
         </div>
       )}
-      {newFolder && <NamePrompt ariaLabel={t("files.newFolderNameAria")} placeholder={t("files.folderNamePlaceholder")} busy={busy} onCommit={createFolder} onCancel={() => setNewFolder(false)} />}
-      {newNote && (
+      {newFolder !== null && <NamePrompt key={`folder:${newFolder}`} ariaLabel={t("files.newFolderNameAria")} placeholder={t("files.folderNamePlaceholder")} busy={busy} onCommit={(name) => createFolder(newFolder, name)} onCancel={() => setNewFolder(null)} />}
+      {newNote !== null && (
         <NamePrompt
+          key={`note:${newNote}`}
           ariaLabel={t("notes.newNoteAria")}
           placeholder={t("notes.notePlaceholder")}
           busy={busy}
           onCommit={(name) => {
-            setNewNote(false);
-            void noteActions.createNote(dir, name);
+            setNewNote(null);
+            void noteActions.createNote(newNote, name);
           }}
-          onCancel={() => setNewNote(false)}
+          onCancel={() => setNewNote(null)}
         />
+      )}
+      {renamingRow !== null && (
+        <NamePrompt key={`rename:${renamingRow}`} initial={nameOf(renamingRow)} ariaLabel={t("files.renameAria")} busy={busy} onCommit={(name) => rename(renamingRow, name)} onCancel={() => setRenamingRow(null)} />
       )}
       {deleteTargets && (
         <div className="dangerbar files-delete" role="alertdialog">
@@ -519,6 +540,8 @@ export function FilesRegion({ path, onOpenSharing }: { path: string; onOpenShari
             onPasteInto={runPaste}
             onDeleteMany={setDeleteTargets}
             onMoveInto={moveInto}
+            onEntryAction={onEntry}
+            commands={commands}
             dragOver={dragOver}
             onDragOverChange={setDragOver}
             syncActions={syncActions}
@@ -533,7 +556,7 @@ export function FilesRegion({ path, onOpenSharing }: { path: string; onOpenShari
           <FileView key={path} projectId={projectId} path={path} conflict={conflicts.data?.find((c) => c.path === path) ?? null} />
         )}
       </div>
-      {attaching && !isDir && <AttachToTicketDialog projectId={projectId} path={path} open={attaching} onOpenChange={setAttaching} />}
+      {attaching !== null && <AttachToTicketDialog projectId={projectId} path={attaching} open onOpenChange={(next) => !next && setAttaching(null)} />}
     </section>
   );
 }

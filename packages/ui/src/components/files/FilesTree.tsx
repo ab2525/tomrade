@@ -3,10 +3,10 @@ import type { FileChange, FileEntry } from "@tomradex/files";
 import { Icon } from "~/components/icons";
 import { Eyebrow, Spacer } from "~/components/ui/atoms";
 import { Collapse } from "~/components/ui/collapse";
-import { ContextMenu, ContextMenuActionItem, Menu, MenuActionItem } from "~/components/ui/menu";
+import { ContextMenu, Menu, MenuActionItem } from "~/components/ui/menu";
 import { InlineNameRow } from "~/components/workspace/InlineNameRow";
 import { useWorkspace } from "~/components/workspace/context";
-import { FILES_DRAG_MIME, parentOf, useFilesClipboard, useFilesStatus, useFilesTree, useImportFiles, useMakeFolder, usePasteFiles, useRemoveFile } from "~/lib/files";
+import { FILES_DRAG_MIME, nameOf, parentOf, useFilesClipboard, useFilesStatus, useFilesTree, useImportFiles, useMakeFolder, useMoveFile, usePasteFiles, useRemoveFile } from "~/lib/files";
 import { useI18n, type MessageKey } from "~/lib/i18n";
 import { useRevert } from "~/lib/queries";
 import { pathForFile, pickFiles } from "~/lib/shell";
@@ -15,8 +15,10 @@ import { notesSearch, useNotesEnabled, useNotesSearchState } from "~/lib/notes";
 import { stateOf } from "./state";
 import { NotesSearch } from "./NotesSearch";
 import { useNoteActions } from "./useNoteActions";
-import { SyncContextActions, SyncMark, useSyncActions } from "./SyncPolicy";
-import { AgentContextActions, AgentMark, useAgentActions } from "./AgentPolicy";
+import { SyncMark, useSyncActions } from "./SyncPolicy";
+import { AgentMark, useAgentActions } from "./AgentPolicy";
+import { AttachToTicketDialog } from "./AttachToTicketDialog";
+import { EntryMenuItems, useEntryCommands, type HostAction } from "./EntryMenu";
 import { reportAction } from "~/lib/analytics";
 
 const CHANGE_LETTER: Record<FileChange, string> = { added: "A", modified: "M", deleted: "D", renamed: "R", conflicted: "!" };
@@ -91,12 +93,17 @@ export function FilesTree({ children: frame }: { children: (head: ReactNode, bod
   const mkdir = useMakeFolder(project.id);
   const importFiles = useImportFiles(project.id);
   const remove = useRemoveFile(project.id);
+  const move = useMoveFile(project.id);
+  const commands = useEntryCommands(project.id);
   const revert = useRevert(project.id);
   const clipboard = useFilesClipboard(project.id);
   const pasteFiles = usePasteFiles(project.id);
   const { open, toggle, show } = useExpanded(project.id, filePath);
-  const [creating, setCreating] = useState(false);
-  const [creatingNote, setCreatingNote] = useState(false);
+  // The folder a new folder or note is being named in ("" is the top), the row being renamed, the file going to a ticket.
+  const [creating, setCreating] = useState<string | null>(null);
+  const [creatingNote, setCreatingNote] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [attaching, setAttaching] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState<string | null>(null);
   const notesOn = useNotesEnabled();
   const noteActions = useNoteActions();
@@ -118,8 +125,7 @@ export function FilesTree({ children: frame }: { children: (head: ReactNode, bod
   const state = stateOf(t)[stateKey];
   const unavailable = stateKey === "unavailable";
 
-  const addFiles = async (kind: "files" | "folders" = "files") => {
-    const dir = currentDir;
+  const addFiles = async (kind: "files" | "folders" = "files", dir = currentDir) => {
     const chosen = await pickFiles(t(kind === "folders" ? "files.pickFolderTitle" : "files.pickFilesTitle"), t("files.pickFilesButton"), kind);
     if (!chosen?.length) return;
     importFiles.mutate(
@@ -135,13 +141,13 @@ export function FilesTree({ children: frame }: { children: (head: ReactNode, bod
     );
   };
 
-  const createFolder = (name: string) => {
+  const createFolder = (dir: string, name: string) => {
     const trimmed = name.trim();
-    if (!trimmed) return setCreating(false);
-    const path = currentDir ? `${currentDir}/${trimmed}` : trimmed;
+    if (!trimmed) return setCreating(null);
+    const path = dir ? `${dir}/${trimmed}` : trimmed;
     mkdir.mutate(path, {
       onSuccess: () => {
-        setCreating(false);
+        setCreating(null);
         openFile(path);
         toast({ body: t("files.createdFolderToast", { name: trimmed }) });
       },
@@ -220,11 +226,78 @@ export function FilesTree({ children: frame }: { children: (head: ReactNode, bod
     });
   };
 
-  const rows = (parent: string, depth: number): ReactNode[] =>
-    (children.get(parent) ?? []).flatMap((entry) => {
+  const rename = (from: string, name: string) => {
+    setRenaming(null);
+    const trimmed = name.trim();
+    if (!trimmed || trimmed === nameOf(from)) return;
+    const to = parentOf(from) ? `${parentOf(from)}/${trimmed}` : trimmed;
+    move.mutate(
+      { from, to },
+      {
+        onSuccess: () => {
+          // The screen follows what it shows: the renamed file, or a file under the renamed folder.
+          if (filePath === from) openFile(to);
+          else if (filePath?.startsWith(`${from}/`)) openFile(`${to}${filePath.slice(from.length)}`);
+          toast({ body: t("files.renamedToast", { name: trimmed }) });
+        },
+        onError: (error) => toast(errorSpec(error))
+      }
+    );
+  };
+
+  const onEntry = (action: HostAction, entry: FileEntry) => {
+    if (action === "cut") return clipboard.cut([entry.path]);
+    if (action === "copy") return clipboard.copy([entry.path]);
+    if (action === "paste") return runPaste(entry.path);
+    if (action === "delete") return deleteEntry(entry);
+    if (action === "rename") return setRenaming(entry.path);
+    if (action === "attach") return setAttaching(entry.path);
+    show(entry.path);
+    if (action === "newNote") return setCreatingNote(entry.path);
+    if (action === "newFolder") return setCreating(entry.path);
+    void addFiles("files", entry.path);
+  };
+
+  /** The fields that name something new in `parent`, at the end of its rows. */
+  const naming = (parent: string, depth: number): ReactNode[] => [
+    creating === parent && (
+      <div key="\0folder" style={{ paddingLeft: depth * 14 }}>
+        <InlineNameRow icon="i-folder" ariaLabel={t("files.newFolderNameAria")} placeholder={t("files.folderNamePlaceholder")} onCommit={(name) => createFolder(parent, name)} onCancel={() => setCreating(null)} />
+      </div>
+    ),
+    creatingNote === parent && (
+      <div key="\0note" style={{ paddingLeft: depth * 14 }}>
+        <InlineNameRow
+          icon="i-pen"
+          ariaLabel={t("notes.newNoteAria")}
+          placeholder={t("notes.notePlaceholder")}
+          onCommit={(name) => {
+            setCreatingNote(null);
+            if (name.trim()) {
+              show(parent);
+              void noteActions.createNote(parent, name);
+            }
+          }}
+          onCancel={() => setCreatingNote(null)}
+        />
+      </div>
+    )
+  ];
+
+  const rows = (parent: string, depth: number): ReactNode[] => [
+    ...(children.get(parent) ?? []).flatMap((entry) => {
       const dir = entry.kind === "dir";
       const expanded = dir && open.has(entry.path);
       const current = filePath === entry.path;
+      const branch = dir ? [<Branch key={`${entry.path}\0branch`} open={expanded && (!!children.get(entry.path)?.length || creating === entry.path || creatingNote === entry.path)} build={() => rows(entry.path, depth + 1)} />] : [];
+      if (renaming === entry.path) {
+        return [
+          <div key={entry.path} style={{ paddingLeft: depth * 14 }}>
+            <InlineNameRow icon={dir ? "i-folder" : "i-file"} ariaLabel={t("files.renameAria")} placeholder={entry.name} initial={entry.name} onCommit={(name) => rename(entry.path, name)} onCancel={() => setRenaming(null)} />
+          </div>,
+          ...branch
+        ];
+      }
       return [
         <ContextMenu
           key={entry.path}
@@ -306,16 +379,13 @@ export function FilesTree({ children: frame }: { children: (head: ReactNode, bod
             </div>
           }
         >
-          <ContextMenuActionItem icon={<Icon name="i-cut" size={13} />} name={t("files.cut")} onSelect={() => clipboard.cut([entry.path])} />
-          <ContextMenuActionItem icon={<Icon name="i-copy" size={13} />} name={t("files.copy")} onSelect={() => clipboard.copy([entry.path])} />
-          {dir && clipboard.entry && <ContextMenuActionItem icon={<Icon name="i-paste" size={13} />} name={t("files.paste")} onSelect={() => runPaste(entry.path)} />}
-          <SyncContextActions actions={syncActions} paths={[entry.path]} entry={entry} />
-          <AgentContextActions actions={agentActions} paths={[entry.path]} entry={entry} />
-          <ContextMenuActionItem icon={<Icon name="i-trash" size={13} />} name={t("files.delete")} onSelect={() => deleteEntry(entry)} />
+          <EntryMenuItems entry={entry} paths={[entry.path]} commands={commands} clipboard={!!clipboard.entry} on={onEntry} syncActions={syncActions} agentActions={agentActions} />
         </ContextMenu>,
-        ...(dir ? [<Branch key={`${entry.path}\0branch`} open={expanded && !!children.get(entry.path)?.length} build={() => rows(entry.path, depth + 1)} />] : [])
+        ...branch
       ];
-    });
+    }),
+    ...naming(parent, depth)
+  ];
 
   const head = (
       <>
@@ -349,9 +419,9 @@ export function FilesTree({ children: frame }: { children: (head: ReactNode, bod
             </button>
           }
         >
-          <MenuActionItem icon={<Icon name="i-pen" size={13} />} name={t("notes.newNote")} onSelect={() => setCreatingNote(true)} />
+          <MenuActionItem icon={<Icon name="i-pen" size={13} />} name={t("notes.newNote")} onSelect={() => setCreatingNote(currentDir)} />
           {notesOn && <MenuActionItem icon={<Icon name="i-calendar" size={13} />} name={t("notes.today")} onSelect={() => void noteActions.openToday()} />}
-          <MenuActionItem icon={<Icon name="i-plus" size={13} />} name={t("files.newFolder")} onSelect={() => setCreating(true)} />
+          <MenuActionItem icon={<Icon name="i-plus" size={13} />} name={t("files.newFolder")} onSelect={() => setCreating(currentDir)} />
           <MenuActionItem icon={<Icon name="i-file" size={13} />} name={t("files.addFiles")} onSelect={() => void addFiles("files")} />
           <MenuActionItem icon={<Icon name="i-folder" size={13} />} name={t("files.addFolder")} onSelect={() => void addFiles("folders")} />
         </Menu>
@@ -381,23 +451,7 @@ export function FilesTree({ children: frame }: { children: (head: ReactNode, bod
         }
       >
         {rows("", 0)}
-        {creating && <InlineNameRow icon="i-folder" ariaLabel={t("files.newFolderNameAria")} placeholder={t("files.folderNamePlaceholder")} onCommit={createFolder} onCancel={() => setCreating(false)} />}
-        {creatingNote && (
-          <InlineNameRow
-            icon="i-pen"
-            ariaLabel={t("notes.newNoteAria")}
-            placeholder={t("notes.notePlaceholder")}
-            onCommit={(name) => {
-              setCreatingNote(false);
-              if (name.trim()) {
-                show(currentDir);
-                void noteActions.createNote(currentDir, name);
-              }
-            }}
-            onCancel={() => setCreatingNote(false)}
-          />
-        )}
-        {!entries.length && !creating && !creatingNote && !tree.isLoading && (
+        {!entries.length && creating === null && creatingNote === null && !tree.isLoading && (
           <div className="side-files-empty-placeholder">
             <Icon className="ico" name="i-upload" size={14} />
             <span className="side-name">{unavailable ? t("files.unavailable") : t("files.dropHint")}</span>
@@ -405,5 +459,11 @@ export function FilesTree({ children: frame }: { children: (head: ReactNode, bod
         )}
       </div>
       );
-  return frame(head, body);
+  return frame(
+    head,
+    <>
+      {body}
+      {attaching !== null && <AttachToTicketDialog projectId={project.id} path={attaching} open onOpenChange={(next) => !next && setAttaching(null)} />}
+    </>
+  );
 }

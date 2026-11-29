@@ -179,6 +179,42 @@ export function useFilesClipboard(projectId: string) {
   };
 }
 
+// ── the minimap beside a text: shown unless someone put it away, on this machine ──
+
+const MINIMAP_KEY = "tomrade.files.minimap";
+let minimapShown: boolean | null = null;
+const minimapListeners = new Set<() => void>();
+const readMinimap = (): boolean => {
+  if (minimapShown === null) {
+    try {
+      minimapShown = localStorage.getItem(MINIMAP_KEY) !== "off";
+    } catch {
+      minimapShown = true;
+    }
+  }
+  return minimapShown;
+};
+
+export function useMinimapShown(): [boolean, (shown: boolean) => void] {
+  const shown = useSyncExternalStore(
+    (listener) => {
+      minimapListeners.add(listener);
+      return () => void minimapListeners.delete(listener);
+    },
+    readMinimap
+  );
+  const set = (next: boolean) => {
+    minimapShown = next;
+    try {
+      localStorage.setItem(MINIMAP_KEY, next ? "on" : "off");
+    } catch {
+      // the choice just is not remembered
+    }
+    for (const listener of minimapListeners) listener();
+  };
+  return [shown, set];
+}
+
 /** "brief (copy).md", or "brief (copy 2).md" when that is taken too — never overwrites what is there. */
 function uniqueDestPath(existing: Set<string>, dir: string, name: string): string {
   const join = (n: string) => (dir ? `${dir}/${n}` : n);

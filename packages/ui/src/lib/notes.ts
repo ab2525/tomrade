@@ -64,10 +64,18 @@ export function freeCopyName(path: string, taken: Set<string>): string {
 // ── which files open for editing ─────────────────────────────────────────────
 
 const editNext = new Set<string>();
+const editListeners = new Set<(path: string) => void>();
 
-/** The next time this path opens, it opens to write in: a note just made, a link just followed into nothing. */
-export const requestEdit = (path: string): void => void editNext.add(path);
+/** The next time this path opens, it opens to write in: a note just made, a link just followed into nothing. A file already open hears of it at once. */
+export const requestEdit = (path: string): void => {
+  editNext.add(path);
+  for (const listener of editListeners) listener(path);
+};
 export const takeEditRequest = (path: string): boolean => editNext.delete(path);
+export const onEditRequest = (listener: (path: string) => void): (() => void) => {
+  editListeners.add(listener);
+  return () => void editListeners.delete(listener);
+};
 
 export type FileMode = "read" | "edit" | "split";
 export type WritingMode = Exclude<FileMode, "read">;

@@ -1,6 +1,6 @@
 import * as RadixMenu from "@radix-ui/react-dropdown-menu";
 import * as RadixContextMenu from "@radix-ui/react-context-menu";
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import { Icon } from "~/components/icons";
 import { cn } from "~/lib/utils";
 
@@ -178,6 +178,15 @@ export function MenuStackItem({ mark, name, sub, onSelect }: { mark?: ReactNode;
   );
 }
 
+/** A heading in a list of contents: set in by its depth, the one being read marked. */
+export function MenuOutlineItem({ name, depth, current, onSelect }: { name: string; depth: number; current: boolean; onSelect: () => void }) {
+  return (
+    <RadixMenu.Item className="menu-row is-outline" aria-current={current ? "location" : undefined} style={{ paddingLeft: 10 + depth * 12 }} onSelect={onSelect}>
+      <span className="m-name">{name}</span>
+    </RadixMenu.Item>
+  );
+}
+
 /** A row that leaves this screen rather than changing it — the arrow says so. */
 export function MenuLinkItem({ icon, name, onSelect }: { icon: ReactNode; name: string; onSelect: () => void }) {
   return (
@@ -191,11 +200,24 @@ export function MenuLinkItem({ icon, name, onSelect }: { icon: ReactNode; name: 
 
 /** Right-click, same shape as `Menu`: whatever is wrapped opens this at the cursor instead of the OS menu. */
 export function ContextMenu({ trigger, label, children }: { trigger: ReactNode; label: string; children: ReactNode }) {
+  // Whether the focus was on what was right-clicked: only then is it something to come back to.
+  const fromTrigger = useRef(false);
   return (
     <RadixContextMenu.Root>
-      <RadixContextMenu.Trigger asChild>{trigger}</RadixContextMenu.Trigger>
+      <RadixContextMenu.Trigger asChild onContextMenu={(event) => void (fromTrigger.current = event.currentTarget.contains(document.activeElement))}>
+        {trigger}
+      </RadixContextMenu.Trigger>
       <RadixContextMenu.Portal>
-        <RadixContextMenu.Content className="menu is-floating" aria-label={label}>
+        <RadixContextMenu.Content
+          className="menu is-floating is-context"
+          aria-label={label}
+          // Closing gives the focus back only to what was right-clicked — not to a field elsewhere, whose text it would
+          // select over a selection just made — and never takes it from a name field a row has just opened.
+          onCloseAutoFocus={(event) => {
+            const active = document.activeElement;
+            if (!fromTrigger.current || active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) event.preventDefault();
+          }}
+        >
           {children}
         </RadixContextMenu.Content>
       </RadixContextMenu.Portal>
