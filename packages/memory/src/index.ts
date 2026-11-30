@@ -3,6 +3,8 @@ import type { Context } from "cordis";
 import { z } from "zod";
 import { contract, type ConversationSummary } from "@tomradex/contracts";
 import type {} from "@tomradex/db";
+import { applyRecall } from "./recall.js";
+import { MEMORY_SECTION } from "./settings.js";
 import { DISTILL_PLAYBOOK } from "./distill.js";
 import { registerSetup } from "./setup.js";
 import { defineTool, requireProjectId, type ToolInvocation } from "@tomradex/tools";
@@ -50,6 +52,9 @@ export default {
     ctx.effect(() => ctx.on("agent/thread-deleted", (projectId, threadId) => {
       db(projectId).prepare("DELETE FROM plugin_memory_watermarks WHERE thread_id = ?").run(threadId);
     }), "memory watermark cleanup");
+
+    ctx.inject(["settings"], (c) => void c.settings.register(MEMORY_SECTION));
+    ctx.inject(["notes", "settings"], (c) => applyRecall(c));
 
     ctx.tools.kit("memory", "past assistant conversations and project memory");
 
