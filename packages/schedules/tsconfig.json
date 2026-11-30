@@ -18,6 +18,7 @@
     { "path": "../ipc" },
     { "path": "../items" },
     { "path": "../settings" },
-    { "path": "../tools" }
+    { "path": "../tools" },
+    { "path": "../write" }
   ]
 }
