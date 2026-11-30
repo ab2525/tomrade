@@ -67,6 +67,8 @@ export interface CompletionRequest {
   delivery?: "standard" | "batch";
   /** Required with `delivery: "batch"`: asking again with the same key and prompt collects the one answer. */
   key?: string;
+  /** "draft": the profile in `roles.draft` answers, with no agent or stand-in; unset or gone, the worker does. */
+  role?: "draft";
 }
 
 const NO_PROFILE = "No model profile configured — add one in Settings → Assistant";
@@ -232,8 +234,8 @@ export interface LlmService extends LLMProvider {
   /** Offer a model for worker calls: while no profile is configured, and in place of a worker that fails. Returns the withdrawal. */
   lend(model: LentModel): () => void;
   worker(): Promise<WorkerStatus>;
-  /** Whether a call with `delivery: "batch"` and no `preferEngine` would go through a batch API now. */
-  workerBatches(): Promise<boolean>;
+  /** Whether a call with `delivery: "batch"` (and `role`) and no `preferEngine` would go through a batch API now. */
+  workerBatches(role?: "draft"): Promise<boolean>;
   /** The worker profile's remembered one-token test, run once when nothing is remembered; null when the worker is not a profile. */
   workerTest(fresh?: boolean): Promise<WorkerTest | null>;
   /** Serve the profiles naming `provider.id`, and offer its presets; returns the withdrawal. */
@@ -299,7 +301,7 @@ export type ModelProfile = z.infer<typeof modelProfileSchema>;
 export interface ModelsSettings {
   profiles: ModelProfile[];
   /** worker: "" picks for itself (the first profile, else a ready lent model), a profile id, or `lent:<id>`. */
-  roles: { worker: string };
+  roles: { worker: string; /** "" is the worker; else a profile id (never `lent:`: batch needs an API key). */ draft: string };
 }
 
 export const MODELS_SECTION: SettingsSection<ModelsSettings> = {
@@ -308,9 +310,9 @@ export const MODELS_SECTION: SettingsSection<ModelsSettings> = {
   description: "Model profiles. Each engine picks its own per thread, in Engines below; the worker role generates content inside tools and can be cheaper.",
   schema: z.object({
     profiles: z.array(modelProfileSchema).default([]),
-    roles: z.object({ worker: z.string().default("") }).default({ worker: "" })
+    roles: z.object({ worker: z.string().default(""), draft: z.string().default("") }).default({ worker: "", draft: "" })
   }),
-  defaults: { profiles: [], roles: { worker: "" } },
+  defaults: { profiles: [], roles: { worker: "", draft: "" } },
   order: 10
 };
 
@@ -746,7 +748,8 @@ export class Llm extends Service implements LlmService {
 
   async completeJson<T>(schema: z.ZodType<T>, request: CompletionRequest): Promise<T> {
     if (request.delivery === "batch" && !request.key) throw new LlmError("A batch request needs a key");
-    const agent = await this.preferredAgent(request);
+    const draft = request.role === "draft" ? this.draftProfile() : undefined;
+    const agent = draft ? undefined : await this.preferredAgent(request);
     let refusal: unknown;
     if (agent) {
       try {
@@ -757,7 +760,7 @@ export class Llm extends Service implements LlmService {
         this.ctx.logger.warn(`${agent.title} could not answer, so the worker is asked: ${errorMessage(err)}`);
       }
     }
-    const source = await this.workerSource(agent);
+    const source = draft ? { kind: "profile" as const, profile: draft } : await this.workerSource(agent);
     if (source.kind === "none") {
       if (agent) throw refusal;
       throw new LlmError(source.chosen ? source.reason : NO_PROFILE);
@@ -775,7 +778,8 @@ export class Llm extends Service implements LlmService {
         const timeoutMs = request.timeoutMs ? Math.max(0, request.timeoutMs - (Date.now() - began)) : undefined;
         return this.completeJson(schema, { ...request, delivery: undefined, key: undefined, timeoutMs });
       }
-      if (err instanceof NotAModelFailure || request.signal?.aborted) throw err;
+      // the draft profile is the person's pick for this work: no stand-in, and the worker is not cooled for it
+      if (err instanceof NotAModelFailure || request.signal?.aborted || draft) throw err;
       if (source.kind === "profile") this.cooling.set(testKey(source.profile), { until: Date.now() + WORKER_COOLDOWN_MS, why: err });
       const standIn = await this.readyLent(agent, source.kind === "lent" ? source.lent : undefined);
       if (!standIn) throw err;
@@ -785,7 +789,13 @@ export class Llm extends Service implements LlmService {
   }
 
   private askProfile<T>(profile: ModelProfile, schema: z.ZodType<T>, request: CompletionRequest): Promise<T> {
-    return this.tallied(`profile:${profile.id}`, profile.title || profile.model, request, (spent) => completeJson(this.for("worker"), schema, request, workerLabel(profile), spent));
+    return this.tallied(`profile:${profile.id}`, profile.title || profile.model, request, (spent) => completeJson(this.adapterOf(profile), schema, request, workerLabel(profile), spent));
+  }
+
+  /** The profile `roles.draft` names; undefined when it is "" or that profile is gone. */
+  private draftProfile(): ModelProfile | undefined {
+    const { profiles, roles } = this.models();
+    return roles.draft ? profiles.find((p) => p.id === roles.draft) : undefined;
   }
 
   /** The batch round counts when it lands, so only a standard repair round is recorded here. */
@@ -793,7 +803,7 @@ export class Llm extends Service implements LlmService {
     const source = `profile:${profile.id}`;
     const title = profile.title || profile.model;
     const round = batchRound(model, { key: request.key!, purpose: request.purpose ?? null, source, title }, request.timeoutMs);
-    const standard = this.for("worker");
+    const standard = this.adapterOf(profile);
     let repaired = false;
     const repairModel: ChatModel = { capabilities: standard.capabilities, chat: (r, s) => ((repaired = true), standard.chat(r, s)) };
     // the landing deadline lives in the batch round; the repair round is a standard call of its own
@@ -933,8 +943,9 @@ export class Llm extends Service implements LlmService {
   }
 
   /** The same checks completeJson routes a batch call by. */
-  async workerBatches(): Promise<boolean> {
-    const source = await this.workerSource();
+  async workerBatches(role?: "draft"): Promise<boolean> {
+    const draft = role === "draft" ? this.draftProfile() : undefined;
+    const source = draft ? { kind: "profile" as const, profile: draft } : await this.workerSource();
     return source.kind === "profile" && source.profile.batch === true && !!this.batched(source.profile.id);
   }
 
@@ -1106,7 +1117,7 @@ export class Llm extends Service implements LlmService {
       ...all,
       models: {
         profiles: [{ id: "default", title: legacy.model, provider: "openai-compatible", baseURL: legacy.baseURL ?? "https://api.deepseek.com", apiKey: legacy.apiKey, model: legacy.model }],
-        roles: { worker: "default" }
+        roles: { worker: "default", draft: "" }
       }
     });
   }

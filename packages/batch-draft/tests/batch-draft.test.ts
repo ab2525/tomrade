@@ -15,14 +15,16 @@ class FakeLlm extends Service {
   batches = true;
   held = true;
   failing = false;
-  asked: { key?: string; user: string; delivery?: string }[] = [];
+  asked: { key?: string; user: string; delivery?: string; role?: string }[] = [];
+  batchesAsked: (string | undefined)[] = [];
   constructor(ctx: Context) {
     super(ctx, "llm");
   }
-  async workerBatches() {
+  async workerBatches(role?: string) {
+    this.batchesAsked.push(role);
     return this.batches;
   }
-  async completeJson(_schema: unknown, request: { key?: string; user: string; delivery?: string }) {
+  async completeJson(_schema: unknown, request: { key?: string; user: string; delivery?: string; role?: string }) {
     this.asked.push(request);
     if (this.failing) throw new Error("the model fell over");
     if (this.held) throw new BatchPending(request.key!);
@@ -117,7 +119,8 @@ describe("queue_batch_draft", () => {
     expect(out).toEqual({ queued: true, note: expect.stringContaining("End your session now") });
     const key = `batch-draft:${t.f.project.id}:${ticket.id}:1`;
     expect(t.jobs()).toEqual([{ key, stage: "writing", round: 1, error: null }]);
-    expect(t.llm.asked[0]).toMatchObject({ key: `${key}:write`, delivery: "batch", user: expect.stringContaining("Write the release notes.\n\nBRIEF\nFacts: shipped X") });
+    expect(t.llm.batchesAsked).toEqual(["draft"]);
+    expect(t.llm.asked[0]).toMatchObject({ key: `${key}:write`, delivery: "batch", role: "draft", user: expect.stringContaining("Write the release notes.\n\nBRIEF\nFacts: shipped X") });
     expect(t.f.ctx.batchDraft.pending(t.f.project.id, ticket.id)).toBe(true);
 
     t.llm.held = false;
