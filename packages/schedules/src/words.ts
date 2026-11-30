@@ -28,7 +28,15 @@ export const SCHEDULE_WORDS = defineWords("schedules", {
     cadenceMonthly: "on day {{day}} of every month at {{at}}",
     cadenceDays: "every {{every}} days at {{at}}",
     cadenceHour: "every hour",
-    cadenceHours: "every {{every}} hours"
+    cadenceHours: "every {{every}} hours",
+    wakeupTurn: "Wake-up: {{reason}}. You scheduled it to: {{note}}\nThis turn was started by your wake-up, not by the person. Carry on with what you said you would do; anything outward-facing still needs the person's yes.",
+    wakeupAt: "at {{time}}",
+    wakeupReasonTime: "it is {{time}}",
+    wakeupFired: "Woke at {{time}}: {{reason}}",
+    wakeupExpired: "Gave up: {{trigger}} did not happen by {{time}}.",
+    wakeupFailed: "Could not wake this conversation: {{error}}",
+    wakeupCancelled: "Cancelled",
+    wakeupOpenOnly: "Wake-ups run on this machine while Tomrade is open; one that comes due while it is closed fires once when Tomrade starts again, within 24 hours."
   },
   zh: {
     origin: "例行事务",
@@ -57,6 +65,14 @@ export const SCHEDULE_WORDS = defineWords("schedules", {
     cadenceMonthly: "每月 {{day}} 号 {{at}}",
     cadenceDays: "每 {{every}} 天 {{at}}",
     cadenceHour: "每小时",
-    cadenceHours: "每 {{every}} 小时"
+    cadenceHours: "每 {{every}} 小时",
+    wakeupTurn: "唤醒：{{reason}}。你设置它是为了：{{note}}\n这一轮由你设置的唤醒发起，不是用户发来的。请继续你说过要做的事；任何对外的操作仍需先征得用户同意。",
+    wakeupAt: "在 {{time}}",
+    wakeupReasonTime: "现在是 {{time}}",
+    wakeupFired: "{{time}} 已唤醒：{{reason}}",
+    wakeupExpired: "已放弃：到 {{time}} 为止，{{trigger}} 没有发生。",
+    wakeupFailed: "无法唤醒这个对话：{{error}}",
+    wakeupCancelled: "已取消",
+    wakeupOpenOnly: "唤醒只在这台机器上、Tomrade 打开时运行；Tomrade 关闭期间到期的唤醒，会在 24 小时内再次启动时触发一次。"
   }
 });
