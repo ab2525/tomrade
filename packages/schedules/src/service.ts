@@ -14,6 +14,7 @@ import { Cadence, localDate, nextRun } from "./cadence.js";
 import { suggestions, type Suggestion } from "./suggestions.js";
 import { TemplateInput, fillTemplate } from "./template.js";
 import { SCHEDULE_WORDS } from "./words.js";
+import { Wakeups } from "./wakeups.js";
 import { errorMessage, localeOf } from "@tomradex/contracts";
 
 export interface Template extends z.output<typeof TemplateInput> {
@@ -122,6 +123,28 @@ CREATE TABLE IF NOT EXISTS plugin_schedules_runs (
 );
 CREATE INDEX IF NOT EXISTS idx_plugin_schedules_runs_template ON plugin_schedules_runs(template_id, at);
 `
+  },
+  {
+    version: 2,
+    up: `
+CREATE TABLE IF NOT EXISTS plugin_schedules_wakeups (
+  id             TEXT PRIMARY KEY,
+  project_id     TEXT NOT NULL,
+  thread_id      TEXT NOT NULL,
+  trigger_json   TEXT NOT NULL,
+  note           TEXT NOT NULL,
+  due_at         INTEGER,
+  expires_at     INTEGER NOT NULL,
+  depth          INTEGER NOT NULL,
+  created_run_id TEXT,
+  created_at     INTEGER NOT NULL,
+  state          TEXT NOT NULL,
+  fired_run_id   TEXT,
+  ended_at       INTEGER,
+  outcome        TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_plugin_schedules_wakeups_thread ON plugin_schedules_wakeups(thread_id, state);
+`
   }
 ];
 
@@ -133,7 +156,8 @@ CREATE INDEX IF NOT EXISTS idx_plugin_schedules_runs_template ON plugin_schedule
 export const TABLES = {
   plugin_schedules_templates: { project: "project_id", export: { order: "id" } },
   plugin_schedules_automations: { project: "project_id", export: false },
-  plugin_schedules_runs: { project: { via: "template_id", table: "plugin_schedules_templates" }, export: false }
+  plugin_schedules_runs: { project: { via: "template_id", table: "plugin_schedules_templates" }, export: false },
+  plugin_schedules_wakeups: { project: "project_id", export: false }
 } as const;
 
 export const SchedulesConfig = z.preprocess(
@@ -195,6 +219,7 @@ export class Schedules extends Service {
 
   private readonly home: Context;
   private ticking = false;
+  readonly wakeups: Wakeups;
 
   constructor(
     ctx: Context,
@@ -202,6 +227,7 @@ export class Schedules extends Service {
   ) {
     super(ctx, "schedules");
     this.home = ctx;
+    this.wakeups = new Wakeups(ctx, () => this.locale(), (projectId) => this.changed(projectId));
   }
 
   [Service.init]() {
@@ -209,6 +235,11 @@ export class Schedules extends Service {
     const timer = setInterval(() => void this.tick(), this.config.tickMs);
     this.home.effect(() => () => clearInterval(timer), "schedules tick");
     this.home.on("db/opened", () => void this.tick());
+    // a wake-up held up by a busy conversation goes as soon as the run ends
+    this.home.on("agent/run-ended", (_run, thread) => {
+      if (this.wakeups.hasPending(thread.projectId, thread.id)) void this.tick();
+    });
+    this.home.on("agent/thread-deleted", (projectId, threadId) => this.wakeups.removeThread(projectId, threadId));
     void this.tick();
     this.home.inject(["ipc"], (ctx) => {
       const s = () => ctx.schedules;
@@ -226,7 +257,10 @@ export class Schedules extends Service {
       ctx.ipc.handle("schedules.addSuggestion", (projectId, suggestionId, withSchedule) => s().addSuggestion(projectId, suggestionId, withSchedule));
       ctx.on("schedules/changed", (projectId) => ctx.ipc.send("schedules.changed", projectId));
     });
-    this.home.inject(["tools"], (ctx) => this.registerTools(ctx));
+    this.home.inject(["tools"], (ctx) => {
+      this.registerTools(ctx);
+      this.wakeups.registerTools(ctx);
+    });
     // A conversation a routine's run opened says so in the thread list.
     this.home.agent.threadOrigins((projectId, threads) => {
       if (!this.home.db.has(projectId)) return [];
@@ -433,6 +467,7 @@ export class Schedules extends Service {
           await this.runTemplate(projectId, s.templateId, { trigger: missed ? "catch-up" : "schedule", scheduleId: s.id, now });
         }
       }
+      this.wakeups.tick(now);
     } finally {
       this.ticking = false;
     }

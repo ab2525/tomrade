@@ -65,6 +65,14 @@ change and asks before writing them. A ticket whose goal changes substantially
 is cancelled and replaced by a new one, and its dependencies move to the
 replacement.
 
+**Wake-up**:
+A one-shot return to a conversation that an agent asks for: at a time, it gives
+that same conversation one turn whose message says why. Limited per conversation
+and project and in chain depth (only the person's message resets it). It runs on
+this machine while Tomrade is open; one that came due while closed fires once on
+the next start within 24 hours, then is given up. It adds no authority: the turn
+is an ordinary one on the thread.
+
 Concurrent independent evidence additions merge. Incompatible deliveries,
 conflicting reviews or undo that would break submitted references stop sync for
 reconciliation rather than silently declaring a false completion.
