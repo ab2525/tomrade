@@ -50,6 +50,8 @@ export interface ChatRequest {
   webSearch?: boolean;
   /** Media the reply should carry; only for a model whose capabilities list it in `mediaOutput`. An ordinary turn asks for none. */
   mediaOutput?: OutputModality[];
+  /** Names a request to a batched model, which answers it once per key; other adapters ignore it. */
+  batch?: { key: string; purpose: string | null; source: string; title: string };
 }
 
 export type StopReason = "end" | "tool_use" | "max_tokens" | "refusal";
@@ -73,6 +75,8 @@ export interface ChatCapabilities {
   json: boolean;
   /** The provider can search the web on its own when a request sets `webSearch`. */
   nativeWebSearch?: boolean;
+  /** How long its answer may take to arrive, for a model that answers much later than one that streams (a batch). */
+  answerWithinMs?: number;
 }
 
 /** The conversational seam: anything that can stream one assistant turn, tools included. */
