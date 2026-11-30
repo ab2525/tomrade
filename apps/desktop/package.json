@@ -178,6 +178,7 @@
     "@tomradex/inbox-tomrade": "workspace:*",
     "@tomradex/inbox-github": "workspace:*",
     "@tomradex/inbox-triage": "workspace:*",
+    "@tomradex/batch-draft": "workspace:*",
     "@tomradex/alerts": "workspace:*"
   },
   "devDependencies": {

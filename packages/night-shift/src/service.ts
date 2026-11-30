@@ -11,7 +11,7 @@ import type {} from "@tomradex/db";
 import type {} from "@tomradex/files";
 import type {} from "@tomradex/ipc";
 import type {} from "@tomradex/items";
-import type { LlmService } from "@tomradex/llm";
+import { BatchPending, type LlmService } from "@tomradex/llm";
 import type {} from "@tomradex/settings";
 import { contract, errorMessage, localeOf } from "@tomradex/contracts";
 import { defineTool, requireProjectId } from "@tomradex/tools";
@@ -238,6 +238,7 @@ export class NightShifts extends Service {
   private readonly proposals = new Map<string, { view: ShiftProposal; input: NightShiftInput; timer: ReturnType<typeof setTimeout> }>();
   /** Each project's last plan and what the model was shown for it; a failed one is not kept. */
   private readonly plans = new Map<string, { asked: string; answer: Promise<PlanAnswer> }>();
+  private reporting: Promise<unknown> = Promise.resolve();
 
   constructor(
     ctx: Context,
@@ -270,6 +271,9 @@ export class NightShifts extends Service {
     }));
     this.home.on("nightShift/changed", tellDevices);
     this.home.inject(["cloudHub"], tellDevices);
+    this.home.on("llm/batchLanded", ({ key }) => {
+      if (key.startsWith("night-shift:judge:")) void this.serial(() => this.amend(key)).catch((err) => this.home.logger.warn(`night shift report amendment for ${key}: ${errorMessage(err)}`));
+    });
     this.home.on("codeLink/changed", (projectId) => {
       if (this.going.has(projectId)) this.kick();
     });
@@ -365,6 +369,7 @@ export class NightShifts extends Service {
       case "found": return w("foundFrom", { key: why.fromKey, text: why.text });
       case "switched": return w(why.cause === "balance" ? "switchedBalance" : "switchedLimit", { from: this.engineTitle(why.from), to: this.engineTitle(why.to) });
       case "no-engine": return w("noEngine", { engine: this.engineTitle(why.engine) });
+      case "waits-batch": return w("waitsBatch");
     }
   }
 
@@ -779,6 +784,8 @@ export class NightShifts extends Service {
   private factsOf(shift: NightShift, now: number): (itemId: string) => TicketFacts {
     const { projectId } = shift;
     const cache = new Map<string, TicketFacts>();
+    // Optional: night-shift does not depend on @tomradex/batch-draft.
+    const batchDraft: { pending(projectId: string, itemId: string): boolean } | undefined = this.home.get("batchDraft");
     const read = (ticket: ShiftTicket): TicketFacts => {
       const item = this.home.items.get(projectId, ticket.itemId);
       const blockers = (item?.blockedBy ?? []).flatMap((id) => {
@@ -791,7 +798,7 @@ export class NightShifts extends Service {
       const interrupted = !!ticket.threadId && !!this.home.agent.store.interruptedRun(projectId, ticket.threadId);
       // A limit past its time has lifted, whether or not its timer has said so yet.
       const session = this.sessionFacts(shift, ticket);
-      return { status: item?.status ?? null, blockers, session, parkedUntil: parked && parked.until > now ? parked.until : null, interrupted, outOfBalance: session?.state === "error" && looksOutOfBalance(session.summary) };
+      return { status: item?.status ?? null, blockers, session, parkedUntil: parked && parked.until > now ? parked.until : null, interrupted, outOfBalance: session?.state === "error" && looksOutOfBalance(session.summary), awaitingBatch: batchDraft?.pending(projectId, ticket.itemId) ?? false };
     };
     return (itemId) => {
       const known = cache.get(itemId);
@@ -872,8 +879,11 @@ export class NightShifts extends Service {
     this.home.emit("nightShift/step", view, notices, stuck);
   }
 
-  /** One model call per delivery, all at once and within one deadline, and a report that stands without any of them. */
-  private async deliveries(shift: NightShiftView): Promise<Map<string, Delivery>> {
+  /**
+   * One model call per delivery, all at once and within one deadline, and a report that stands without any of them.
+   * Judgements the shift already holds are kept; only pending ones (`only`: that one) are asked again.
+   */
+  private async deliveries(shift: NightShiftView, only?: string): Promise<Map<string, Delivery>> {
     const { codeLink, items } = this.home;
     const llm = shift.settings.judge ? this.home.get("llm") : null;
     const worker = llm ? await llm.worker().catch(() => null) : null;
@@ -883,13 +893,17 @@ export class NightShifts extends Service {
       delivered.map(async (ticket): Promise<[string, Delivery]> => {
         const prUrl = codeLink.store.links(shift.projectId, ticket.itemId).find((l) => l.prUrl)?.prUrl ?? null;
         const diff = await codeLink.deliveryDiff(shift.projectId, ticket.itemId).catch(() => null);
-        let judgement: Judgement | null = null;
-        if (llm && worker?.ok && diff) {
+        const stored = shift.judgements?.[ticket.itemId];
+        let judgement: Delivery["judgement"] = stored ?? null;
+        const ask = (!shift.judgements || stored === "pending") && (!only || only === ticket.itemId);
+        if (ask && llm && worker?.ok && diff) {
           const item = items.get(shift.projectId, ticket.itemId);
           const said = codeLink.store.sessions(shift.projectId, { itemId: ticket.itemId }).sort((a, b) => b.startedAt - a.startedAt)[0]?.summary ?? null;
           judgement = await llm
-            .completeJson(Judgement, { system: judgeSystem(languageName(this.locale())), user: judgeUser({ key: ticket.key, title: ticket.title, body: item?.body ?? null }, said, diff), maxTokens: 2000, timeoutMs: 120_000, signal: deadline, purpose: "night-shift", ...this.defaultAgent() })
-            .catch((err: unknown) => {
+            .completeJson(Judgement, { system: judgeSystem(languageName(this.locale())), user: judgeUser({ key: ticket.key, title: ticket.title, body: item?.body ?? null }, said, diff), maxTokens: 2000, timeoutMs: 120_000, signal: deadline, purpose: "night-shift", delivery: "batch", key: `night-shift:judge:${shift.projectId}:${shift.id}:${ticket.itemId}`, ...this.defaultAgent() })
+            .catch((err: unknown): Delivery["judgement"] => {
+              // it lands later, and llm/batchLanded amends the report
+              if (err instanceof BatchPending) return "pending";
               this.home.logger.warn(`night shift report on ${ticket.key}: ${deadline.aborted ? "not judged in time" : errorMessage(err)}`);
               return null;
             });
@@ -910,21 +924,60 @@ export class NightShifts extends Service {
     };
   }
 
-  /** Writes the morning report into the project's Files and tells the person; returns where it went. */
-  async brief(shift: NightShift): Promise<string | null> {
-    const view = this.view(shift);
+  /** The report's text, and the shift holding the judgements it was written from. */
+  private async rendered(shift: NightShift, only?: string): Promise<{ body: string; shift: NightShift; day: string; stamp: string }> {
     const w = NIGHT_SHIFT_WORDS(this.locale());
     const ended = new Date(shift.endedAt ?? Date.now());
     const pad = (n: number) => String(n).padStart(2, "0");
     const day = `${ended.getFullYear()}-${pad(ended.getMonth() + 1)}-${pad(ended.getDate())}`;
     const stamp = `${day} ${pad(ended.getHours())}-${pad(ended.getMinutes())}`;
-    const body = renderBrief(view, await this.deliveries(view), w, day, this.spend(shift));
+    const delivered = await this.deliveries(this.view(shift), only);
+    const judgements: Record<string, Judgement | "pending"> = {};
+    let judgedByBatch = shift.judgedByBatch ?? 0;
+    for (const [itemId, d] of delivered) {
+      if (d.judgement === "pending" && shift.judgements?.[itemId] !== "pending") judgedByBatch += 1;
+      if (d.judgement) judgements[itemId] = d.judgement;
+    }
+    const next = { ...shift, judgements, judgedByBatch };
+    return { body: renderBrief(this.view(next), delivered, w, day, this.spend(shift)), shift: next, day, stamp };
+  }
+
+  /** Report writes and amendments one at a time, so an amendment never reads a shift another is about to save. */
+  private serial<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.reporting.then(fn);
+    this.reporting = run.catch(() => undefined);
+    return run;
+  }
+
+  /** A batched judgement landed: ask for it again (the stored answer, no new request), and write the report anew. */
+  private async amend(key: string): Promise<void> {
+    const [, , projectId, shiftId, itemId, ...rest] = key.split(":");
+    if (!projectId || !shiftId || !itemId || rest.length) return;
+    const shift = this.rows(projectId, "AND id = ?", shiftId)[0];
+    const files = this.home.get("files");
+    if (!shift?.briefPath || !files || shift.judgements?.[itemId] !== "pending") return;
+    const { body, shift: next } = await this.rendered(shift, itemId);
+    const w = NIGHT_SHIFT_WORDS(this.locale());
+    await files.write(projectId, shift.briefPath, body, { message: w("amendedMessage", { key: shift.tickets.find((t) => t.itemId === itemId)?.key ?? itemId }) });
+    this.save(next);
+  }
+
+  /** Writes the morning report into the project's Files and tells the person; returns where it went. */
+  brief(shift: NightShift): Promise<string | null> {
+    return this.serial(() => this.writeBrief(shift));
+  }
+
+  private async writeBrief(shift: NightShift): Promise<string | null> {
+    const view = this.view(shift);
+    const w = NIGHT_SHIFT_WORDS(this.locale());
+    const { body, shift: judged, day, stamp } = await this.rendered(shift);
+    this.save(judged);
     const files = this.home.get("files");
     let briefPath: string | null = null;
     if (files) {
       briefPath = `${w("folder")}/${stamp}.md`;
       await files.write(shift.projectId, briefPath, body, { message: w("title", { date: day }) });
-      this.save({ ...shift, briefPath });
+      this.save({ ...judged, briefPath });
     }
     const notice = { title: w("notifyTitle"), body: w("notifyBody", { review: view.counts.delivered, merged: view.counts.done, attention: view.counts["needs-you"] + view.counts.failed }) };
     this.home.get("alerts")?.notify(notice);

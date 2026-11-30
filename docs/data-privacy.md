@@ -105,3 +105,13 @@ Regional routing, the database scope guard, cleanup schedules and provider-log
 settings must be in place before this separation can be claimed for a release.
 If you deploy Tomrade yourself, apply `supabase/migrations`, schedule their
 cleanup and aggregation jobs, and check your endpoints; selecting “auto” alone does not create regional hosting.
+
+## Batch delivery for background model calls
+
+Background model calls (worker calls), such as morning-report judgements and
+inbox triage, can go through Anthropic's Batch API when you turn on **Use the
+Batch API for work nobody is waiting on** in an Anthropic profile. With it on,
+Tomrade keeps each batched answer in hub.db (`plugin_llm_batches`) for up to 7
+days after it lands, so it can be collected after a restart; prompts are not
+kept. Anthropic stores batch results for 29 days, and batches are not eligible
+for Zero Data Retention.

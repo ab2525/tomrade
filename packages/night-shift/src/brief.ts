@@ -49,7 +49,8 @@ export interface Delivery {
   prUrl: string | null;
   stat: string | null;
   lines: number | null;
-  judgement: Judgement | null;
+  /** "pending": sent through the Batch API, and the report is amended when it lands. */
+  judgement: Judgement | "pending" | null;
 }
 
 export const judgeSystem = (language: string) =>
@@ -70,8 +71,8 @@ const RISK = { high: 0, medium: 1, low: 2 };
 /** Riskier first, then bigger; what nothing is known of goes last. */
 function reviewOrder(tickets: NightShiftTicketView[], deliveries: Map<string, Delivery>): NightShiftTicketView[] {
   const risk = (t: NightShiftTicketView) => {
-    const r = deliveries.get(t.itemId)?.judgement?.risk;
-    return r ? RISK[r] : 3;
+    const j = deliveries.get(t.itemId)?.judgement;
+    return j && j !== "pending" ? RISK[j.risk] : 3;
   };
   const size = (t: NightShiftTicketView) => deliveries.get(t.itemId)?.lines ?? -1;
   return [...tickets].sort((a, b) => risk(a) - risk(b) || size(b) - size(a));
@@ -82,7 +83,8 @@ function detail(ticket: NightShiftTicketView, delivery: Delivery | undefined, w:
   if (delivery?.prUrl) out.push(`${w("pullRequest")}: ${delivery.prUrl}`, "");
   if (ticket.note) out.push(ticket.note, "");
   const judged = delivery?.judgement;
-  if (!judged) out.push(w("notJudged"), "");
+  if (judged === "pending") out.push(w("judgementPending"), "");
+  else if (!judged) out.push(w("notJudged"), "");
   else {
     const mark = { yes: "✓", no: "✗", unknown: "?" };
     out.push(`${w("riskLabel")}: ${w(judged.risk === "high" ? "riskHigh" : judged.risk === "medium" ? "riskMedium" : "riskLow")}`, "", `**${w("criteria")}**`, "");
@@ -129,6 +131,7 @@ export function renderBrief(shift: NightShiftView, deliveries: Map<string, Deliv
     shift.spentUsd > 0 ? w(shift.costKnown ? "sumSpent" : "sumSpentPartly", { amount: `$${shift.spentUsd.toFixed(2)}` }) : w("sumNoCost")
   ];
   const lines = [`# ${w("title", { date: dateLabel })}`, "", facts.join(" · "), ""];
+  if (shift.judgedByBatch) lines.push(w("judgedByBatch", { batched: shift.judgedByBatch, total: deliveries.size }), "");
   if (shift.halt) lines.push(w(shift.halt === "stopped" ? "haltStopped" : shift.halt === "deadline" ? "haltDeadline" : shift.halt === "budget" ? "haltBudget" : "haltFailures"), "");
   const toReview = reviewOrder(of("delivered"), deliveries);
   if (toReview.length) {

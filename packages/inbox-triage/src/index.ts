@@ -4,9 +4,12 @@ import { languageName, languageTag, type Item, type LanguageTag, type Priority }
 import { overlap } from "@tomradex/agent-backlog";
 import type { InboxEntry, InboxKind, TriageSuggestion } from "@tomradex/inbox";
 import type {} from "@tomradex/items";
-import type { LLMProvider, LlmService } from "@tomradex/llm";
+import { BatchPending, type LLMProvider, type LlmService } from "@tomradex/llm";
 import type {} from "@tomradex/settings";
 import { TRIAGE_WORDS } from "./words.js";
+
+/** A background suggestion's batch key: `inbox:triage:<projectId>:<entryId>`. */
+const KEY = "inbox:triage:";
 
 export const name = "inbox-triage";
 export const inject = ["inbox", "items", "llm", "settings"];
@@ -69,12 +72,12 @@ export function candidates(entry: InboxEntry, items: Item[], entries: InboxEntry
   };
 }
 
-/** One worker-model call: what to do with the entry, given what it may repeat. */
+/** One worker-model call: what to do with the entry, given what it may repeat. In the background it is batched, and null while pending. */
 export async function suggest(
   llm: LLMProvider,
   entry: InboxEntry,
-  scope: { canReply: boolean; items: Item[]; entries: InboxEntry[]; locale: LanguageTag }
-): Promise<TriageSuggestion> {
+  scope: { canReply: boolean; items: Item[]; entries: InboxEntry[]; locale: LanguageTag; background?: boolean }
+): Promise<TriageSuggestion | null> {
   const near = candidates(entry, scope.items, scope.entries);
   const tickets = new Map(near.tickets.map((t, i) => [`T${i + 1}`, t]));
   const others = new Map(near.entries.map((e, i) => [`E${i + 1}`, e]));
@@ -90,7 +93,14 @@ export async function suggest(
     "ENTRIES",
     ...(others.size ? [...others].map(([label, e]) => `- ${label} ${e.title}${e.body ? ` — ${clip(e.body.replace(/\s+/g, " "), 200)}` : ""}`) : ["- (none)"])
   ].join("\n");
-  const out = await llm.completeJson(answerSchema, { system: SYSTEM(languageName(scope.locale), scope.canReply), user, maxTokens: 1500, timeoutMs: 120_000, purpose: "inbox" });
+  const request = { system: SYSTEM(languageName(scope.locale), scope.canReply), user, maxTokens: 1500, timeoutMs: 120_000, purpose: "inbox" as const };
+  let out: z.infer<typeof answerSchema>;
+  try {
+    out = await llm.completeJson(answerSchema, scope.background ? { ...request, delivery: "batch", key: `${KEY}${entry.projectId}:${entry.id}`, timeoutMs: 0 } : request);
+  } catch (err) {
+    if (err instanceof BatchPending) return null;
+    throw err;
+  }
   const target = out.target ?? null;
   const ticket = out.action === "merge" && target ? tickets.get(target) : undefined;
   const other = out.action === "duplicate" && target ? others.get(target) : undefined;
@@ -116,6 +126,17 @@ export function apply(ctx: Context) {
       const worker = await llm().worker();
       return worker.ok ? null : (worker.reason ?? null);
     },
-    suggest: (entry, scope) => suggest(llm(), entry, { canReply: scope.canReply, items: ctx.items.list({ projectId: scope.projectId }), entries: scope.entries, locale: locale() })
+    suggest: (entry, scope) => suggest(llm(), entry, { canReply: scope.canReply, items: ctx.items.list({ projectId: scope.projectId }), entries: scope.entries, locale: locale(), background: scope.background })
+  });
+  // a batched answer landed: asking again with the same key collects it, unless a person already settled the entry
+  const collect = async (key: string) => {
+    const at = key.lastIndexOf(":");
+    const projectId = key.slice(KEY.length, at);
+    const entryId = key.slice(at + 1);
+    const entry = ctx.inbox.get(projectId, entryId);
+    if (entry?.status === "new" && !entry.suggestion) await ctx.inbox.suggest(projectId, entryId, true);
+  };
+  ctx.on("llm/batchLanded", ({ key }) => {
+    if (key.startsWith(KEY)) collect(key).catch((err: unknown) => ctx.logger.warn(`collecting the triage for ${key}:`, err));
   });
 }

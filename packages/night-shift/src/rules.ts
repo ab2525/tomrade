@@ -1,4 +1,5 @@
 import type { ItemStatus } from "@tomradex/domain";
+import type { Judgement } from "./brief.js";
 
 /** Where a shift's agents work: a terminal pane the person can watch, or a background session in the assistant panel. */
 export type ShiftMode = "terminal" | "run";
@@ -65,6 +66,7 @@ export type Why =
   | { kind: "found"; fromKey: string; text: string }
   | { kind: "switched"; from: string; to: string; cause: LimitCause }
   | { kind: "no-engine"; engine: string }
+  | { kind: "waits-batch" }
   | { kind: "stopped" | "ended" | "never-started" | "checks-failed" | "checks-unknown" | "checks-timeout" | "resumes-spent" | "stalled" | "overtime" | "conflict-unresolved" | "removed" | "edit-late" };
 
 export interface ShiftTicket {
@@ -140,6 +142,10 @@ export interface NightShift {
   spentUsd: number;
   /** The morning report, in the project's Files, once it is written. */
   briefPath: string | null;
+  /** The report's judgements by ticket id; "pending" went through the Batch API and has not landed yet. */
+  judgements?: Record<string, Judgement | "pending">;
+  /** How many judgements went through the Batch API. */
+  judgedByBatch?: number;
   /** Oldest first; absent on a run from before there were any. */
   steps?: ShiftStep[];
   found?: ShiftFinding[];
@@ -164,6 +170,8 @@ export interface TicketFacts {
   interrupted: boolean;
   /** Its session stopped because the agent's account has nothing left. */
   outOfBalance: boolean;
+  /** A batch draft is on its way: the session may end, and Tomrade delivers the ticket when the batch lands. */
+  awaitingBatch: boolean;
 }
 
 export type Action = { kind: "start" | "continue" | "merge" | "switch"; itemId: string };
@@ -222,6 +230,7 @@ function read(t: ShiftTicket, f: TicketFacts, now: number, switching: boolean): 
   if (t.state === "queued") return t;
 
   if (f.parkedUntil !== null) return { ...t, state: "limited", limitedUntil: f.parkedUntil, why: null, limit: t.limit ?? { cause: "limit" } };
+  if (f.awaitingBatch) return { ...t, state: "running", why: { kind: "waits-batch" } };
   const s = f.session;
   // The limit has lifted, and a terminal agent waits for a word from Tomrade to go on.
   if (t.state === "limited" && (!s || s.state === "error")) return t;
@@ -297,7 +306,7 @@ export function advance(shift: NightShift, factsOf: (itemId: string) => TicketFa
         return outOfEngines(t, f.session?.engine ?? "");
       }
     }
-    const due = t.state === "limited" ? settingsFor(settings, t).mode === "terminal" && (t.limitedUntil ?? 0) <= now : t.state === "running" && f.interrupted && now - (t.nudgedAt ?? 0) > START_GRACE_MS;
+    const due = t.state === "limited" ? settingsFor(settings, t).mode === "terminal" && (t.limitedUntil ?? 0) <= now : t.state === "running" && t.why?.kind !== "waits-batch" && f.interrupted && now - (t.nudgedAt ?? 0) > START_GRACE_MS;
     if (!due || halt === "stopped") return t;
     if (t.resumes >= MAX_RESUMES) {
       failStreak += 1;
@@ -340,7 +349,8 @@ export function advance(shift: NightShift, factsOf: (itemId: string) => TicketFa
     return blockers.length ? { kind: "waits-upstream", keys: blockers.map((b) => b.key) } : null;
   };
 
-  let busy = tickets.filter((t) => WORKING.has(t.state)).length;
+  // A draft waiting on the Batch API has no agent at work, so it holds no place.
+  let busy = tickets.filter((t) => WORKING.has(t.state) && t.why?.kind !== "waits-batch").length;
   const held = tickets.some((t) => t.state === "limited" && (t.limitedUntil ?? 0) > now);
   tickets = tickets.map((t) => {
     if (t.state !== "queued") return t;

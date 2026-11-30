@@ -7,7 +7,7 @@ const shiftOf = (tickets: ShiftTicket[], settings: Partial<ShiftSettings> = {}, 
   id: "s", projectId: "p", tickets, status: "running", halt: null, startedAt: T0, deadlineAt: T0 + 3_600_000, endedAt: null, failStreak: 0, spentUsd: 0, briefPath: null,
   settings: { mode: "run", concurrency: 2, maxMinutes: 60, maxUsd: null, maxFailures: 3, autoMerge: false, keepAwake: true, judge: true, ...settings }, ...over
 });
-const facts = (over: Partial<TicketFacts> = {}): TicketFacts => ({ status: "todo", blockers: [], session: null, parkedUntil: null, interrupted: false, outOfBalance: false, ...over });
+const facts = (over: Partial<TicketFacts> = {}): TicketFacts => ({ status: "todo", blockers: [], session: null, parkedUntil: null, interrupted: false, outOfBalance: false, awaitingBatch: false, ...over });
 const session = (state: SessionFacts["state"], over: Partial<SessionFacts> = {}): SessionFacts => ({ state, engine: "a", headless: true, blocked: false, asks: false, summary: null, lastEventAt: null, ...over });
 const world = (map: Record<string, Partial<TicketFacts>>) => (id: string) => facts(map[id]);
 const started = (key: string, over: Partial<ShiftTicket> = {}) => ticket(key, { state: "running", startedAt: T0, nudgedAt: T0, ...over });
@@ -450,5 +450,30 @@ describe("when quota runs out", () => {
     expect(working.shift.tickets[0]!.said).toBe("tests green");
     expect(takeOverLine("Claude Code", "balance", "tests green")).toMatch(/Claude Code stopped.*no balance left[\s\S]*tests green[\s\S]*git log/);
     expect(takeOverLine("Codex", "limit", undefined)).toMatch(/usage limit/);
+  });
+});
+
+describe("a batch draft", () => {
+  const waiting = { status: "doing" as const, awaitingBatch: true, session: session("ended") };
+
+  it("a ticket whose session ended while its draft is on the Batch API waits, not fails", () => {
+    const { shift } = advance(shiftOf([started("A")]), world({ A: waiting }), T0 + START_GRACE_MS + 1);
+    expect(shift.tickets[0]).toMatchObject({ state: "running", why: { kind: "waits-batch" } });
+    expect(shift.failStreak).toBe(0);
+  });
+
+  it("is delivered once the draft lands", () => {
+    const first = advance(shiftOf([started("A")]), world({ A: waiting }), T0 + 1000).shift;
+    expect(advance(first, world({ A: { ...waiting, status: "verifying" } }), T0 + 2000).shift.tickets[0]!.state).toBe("delivered");
+  });
+
+  it("holds no place: with concurrency 1 the next ticket starts", () => {
+    const { actions } = advance(shiftOf([started("A"), ticket("B")], { concurrency: 1 }), world({ A: waiting }), T0 + 1000);
+    expect(actions).toEqual([{ kind: "start", itemId: "B" }]);
+  });
+
+  it("is never told to go on", () => {
+    const { actions } = advance(shiftOf([started("A", { threadId: "th" })], { concurrency: 1 }), world({ A: { ...waiting, interrupted: true } }), T0 + START_GRACE_MS + 1);
+    expect(actions).toEqual([]);
   });
 });

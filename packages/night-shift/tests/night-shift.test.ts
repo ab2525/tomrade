@@ -8,6 +8,7 @@ import { fresh, settle } from "@tomradex/testkit";
 import { Tools } from "@tomradex/tools";
 import { Agent } from "@tomradex/agent";
 import { Contributions } from "@tomradex/contributions";
+import { BatchPending } from "@tomradex/llm";
 import { NightShifts, PlanReply, applyEdit, insertGate } from "@tomradex/night-shift";
 
 interface FakeSession { id?: string; itemIds: string[]; state: string; mode: string; startedAt: number; threadId: string | null; blocked: null; ask: null; summary: string | null; lastEventAt?: number | null }
@@ -401,9 +402,11 @@ class FakeLlm extends Service {
   planReply: unknown = null;
   triageReply: unknown = null;
   seen: string[] = [];
-  asked: { preferEngine?: string; signal?: AbortSignal }[] = [];
+  asked: { preferEngine?: string; signal?: AbortSignal; delivery?: string; key?: string }[] = [];
   refusal = "the model fell over";
-  async completeJson(_schema: unknown, opts: { system: string; user: string; preferEngine?: string; signal?: AbortSignal }) {
+  /** Tickets (by title) whose batched judgement has not landed yet. */
+  held = new Set<string>();
+  async completeJson(_schema: unknown, opts: { system: string; user: string; preferEngine?: string; signal?: AbortSignal; delivery?: string; key?: string }) {
     this.calls += 1;
     this.asked.push(opts);
     if (opts.system.startsWith("You decide")) {
@@ -415,17 +418,20 @@ class FakeLlm extends Service {
       if (!this.planReply) throw new Error(this.refusal);
       return PlanReply.parse(this.planReply);
     }
+    if ([...this.held].some((title) => opts.user.includes(`: ${title}\n`))) throw new BatchPending(opts.key!);
     return { criteria: [{ text: "It works", met: "yes", evidence: "a.ts" }], outOfScope: [], unverified: [], risk: "low" };
   }
 }
 class FakeFiles extends Service {
   static provide = "files";
   written = new Map<string, string>();
+  versions: { file: string; body: string; message?: string }[] = [];
   constructor(ctx: Context) {
     super(ctx, "files");
   }
-  async write(_projectId: string, file: string, body: string) {
+  async write(_projectId: string, file: string, body: string, opts?: { message?: string }) {
     this.written.set(file, body);
+    this.versions.push({ file, body, message: opts?.message });
   }
 }
 
@@ -435,20 +441,76 @@ async function bootWithReport(judge = true) {
   await settle();
   const llm = f.ctx.llm as unknown as FakeLlm;
   const files = f.ctx.files as unknown as FakeFiles;
-  const run = async () => {
-    const item = f.items.create({ projectId: f.project.id, boardId: f.ctx.boards.list(f.project.id)[0]!.id, title: "A", status: "todo", workType: "coding", by: "human" });
-    f.ctx.nightShift.start(f.project.id, { itemIds: [item.id], judge });
+  const run = async (titles = ["A"]) => {
+    const made = titles.map((title) => f.items.create({ projectId: f.project.id, boardId: f.ctx.boards.list(f.project.id)[0]!.id, title, status: "todo", workType: "coding", by: "human" }));
+    f.ctx.nightShift.start(f.project.id, { itemIds: made.map((item) => item.id), judge, concurrency: titles.length });
     await f.ctx.nightShift.tick();
-    f.items.update(f.project.id, item.id, { status: "verifying" }, "human");
-    (f.ctx.codeLink as unknown as FakeCodeLink).sessionsList.at(-1)!.state = "idle";
+    for (const item of made) f.items.update(f.project.id, item.id, { status: "verifying" }, "human");
+    for (const session of (f.ctx.codeLink as unknown as FakeCodeLink).sessionsList) session.state = "idle";
     await vi.waitFor(async () => {
       await f.ctx.nightShift.tick();
       expect(f.ctx.nightShift.list(f.project.id, 1)[0]?.briefPath).toBeTruthy();
     });
     return [...files.written.values()][0]!;
   };
-  return { f, llm, run };
+  return { f, llm, files, run };
 }
+
+describe("judgements through the Batch API", () => {
+  const land = (f: Awaited<ReturnType<typeof bootWithReport>>["f"], key: string) => f.ctx.emit("llm/batchLanded", { key, purpose: "night-shift", outcome: "succeeded" });
+
+  it("a pending judgement shows as pending, and its landing amends the same report; landed ones are not asked again", async () => {
+    const { f, llm, files, run } = await bootWithReport();
+    try {
+      llm.held.add("B");
+      const first = await run(["A", "B"]);
+      expect(llm.calls).toBe(2);
+      expect(llm.asked.every((a) => a.delivery === "batch" && a.key?.startsWith(`night-shift:judge:${f.project.id}:`))).toBe(true);
+      expect(first).toContain("Judgement pending");
+      expect(first).toContain("✓ It works: a.ts");
+      expect(first).toContain("Judged through the Batch API (half price): 1 of 2.");
+      const shift = f.ctx.nightShift.list(f.project.id, 1)[0]!;
+      const b = shift.tickets.find((t) => t.title === "B")!;
+      expect(shift.judgements?.[b.itemId]).toBe("pending");
+
+      llm.held.clear();
+      const key = llm.asked.find((a) => a.key?.endsWith(`:${b.itemId}`))!.key!;
+      land(f, key);
+      await vi.waitFor(() => expect(files.versions).toHaveLength(2));
+      const amended = files.versions[1]!;
+      expect(amended.file).toBe(shift.briefPath);
+      expect(amended.message).toBe(`Report updated: judgement for ${b.key} landed`);
+      expect(amended.body).not.toContain("Judgement pending");
+      expect(amended.body.match(/✓ It works: a\.ts/g)).toHaveLength(2);
+      expect(amended.body).toContain("Judged through the Batch API (half price): 1 of 2.");
+      // only B was asked again, once
+      expect(llm.calls).toBe(3);
+      expect(f.ctx.nightShift.list(f.project.id, 1)[0]!.judgements?.[b.itemId]).toMatchObject({ risk: "low" });
+
+      land(f, key);
+      await new Promise((r) => setTimeout(r, 50));
+      expect(llm.calls).toBe(3);
+      expect(files.versions).toHaveLength(2);
+    } finally {
+      await f.ctx.fiber.dispose();
+    }
+  });
+
+  it("a landing for an unknown shift, or one with no report yet, does nothing", async () => {
+    const { f, llm, files } = await bootWithReport();
+    try {
+      const item = f.items.create({ projectId: f.project.id, boardId: f.ctx.boards.list(f.project.id)[0]!.id, title: "A", status: "todo", workType: "coding", by: "human" });
+      const shift = f.ctx.nightShift.start(f.project.id, { itemIds: [item.id] });
+      land(f, `night-shift:judge:${f.project.id}:no-such-shift:${item.id}`);
+      land(f, `night-shift:judge:${f.project.id}:${shift.id}:${item.id}`);
+      await new Promise((r) => setTimeout(r, 50));
+      expect(llm.calls).toBe(0);
+      expect(files.versions).toHaveLength(0);
+    } finally {
+      await f.ctx.fiber.dispose();
+    }
+  });
+});
 
 it("writes the report into Files when the shift ends, and the shift remembers where", async () => {
   const { f, llm, run } = await bootWithReport();
