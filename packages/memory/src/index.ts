@@ -5,6 +5,8 @@ import { contract, type ConversationSummary } from "@tomradex/contracts";
 import type {} from "@tomradex/db";
 import { applyRecall } from "./recall.js";
 import { MEMORY_SECTION } from "./settings.js";
+import { DISTILL_PLAYBOOK } from "./distill.js";
+import { registerSetup } from "./setup.js";
 import { defineTool, requireProjectId, type ToolInvocation } from "@tomradex/tools";
 
 export { MEMORY_WORDS } from "./words.js";
@@ -151,5 +153,9 @@ export default {
         else db(projectId).prepare("UPDATE plugin_memory_watermarks SET seq = ? WHERE thread_id = ?").run(previous, args.id);
       }
     }));
+
+    registerSetup(ctx);
+    // the Agent service (not its reader contract) takes playbooks; absent in a bare test bed
+    (ctx.get("agent") as unknown as { playbook?: (p: typeof DISTILL_PLAYBOOK) => void }).playbook?.(DISTILL_PLAYBOOK);
   }
 };
