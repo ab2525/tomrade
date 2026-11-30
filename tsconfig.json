@@ -113,6 +113,9 @@
       "path": "./packages/machine-setup"
     },
     {
+      "path": "./packages/memory"
+    },
+    {
       "path": "./packages/notes"
     },
     {
