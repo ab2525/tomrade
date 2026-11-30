@@ -71,6 +71,9 @@ importers:
       '@tomradex/archify':
         specifier: workspace:*
         version: link:../../packages/archify
+      '@tomradex/batch-draft':
+        specifier: workspace:*
+        version: link:../../packages/batch-draft
       '@tomradex/boards':
         specifier: workspace:*
         version: link:../../packages/boards
@@ -585,6 +588,55 @@ importers:
         specifier: ^4.4.3
         version: 4.4.3
     devDependencies:
+      '@types/node':
+        specifier: ^26.2.0
+        version: 26.2.0
+      typescript:
+        specifier: ^6.0.0
+        version: 6.0.3
+
+  packages/batch-draft:
+    dependencies:
+      '@tomradex/agent':
+        specifier: workspace:*
+        version: link:../agent
+      '@tomradex/alerts':
+        specifier: workspace:*
+        version: link:../alerts
+      '@tomradex/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@tomradex/db':
+        specifier: workspace:*
+        version: link:../db
+      '@tomradex/domain':
+        specifier: workspace:*
+        version: link:../domain
+      '@tomradex/files':
+        specifier: workspace:*
+        version: link:../files
+      '@tomradex/items':
+        specifier: workspace:*
+        version: link:../items
+      '@tomradex/llm':
+        specifier: workspace:*
+        version: link:../llm
+      '@tomradex/tools':
+        specifier: workspace:*
+        version: link:../tools
+      cordis:
+        specifier: 4.0.0-rc.8
+        version: 4.0.0-rc.8(patch_hash=5de844fb499195456c966ac309be13a126ee4d9c63ddc1d5e5f234e55b600b2d)
+      zod:
+        specifier: ^4.4.3
+        version: 4.4.3
+    devDependencies:
+      '@tomradex/settings':
+        specifier: workspace:*
+        version: link:../settings
+      '@tomradex/testkit':
+        specifier: workspace:*
+        version: link:../testkit
       '@types/node':
         specifier: ^26.2.0
         version: 26.2.0
