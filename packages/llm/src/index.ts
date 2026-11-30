@@ -20,6 +20,7 @@ import { guessFrom, keyHint, pickModel, type ModelListing, type ProviderPreset, 
 import { WORKER_CALLS_MIGRATIONS, WORKER_CALLS_TABLES, WorkerCallLog, emptyWorkerUsageSummary, type WorkerPurpose, type WorkerSpend, type WorkerUsageSummary } from "./worker-usage.js";
 import { REFUSED_MEDIA_MIGRATION, REFUSED_MEDIA_TABLES, RefusedMedia } from "./refused-media.js";
 import { KeptTests, testKey, type KeptTest } from "./kept-tests.js";
+import { BATCHES_MIGRATION, BATCHES_TABLES, BatchStore, BatchedModel, type BatchLanded } from "./batch.js";
 import { LLM_WORDS } from "./words.js";
 
 export * from "./model.js";
@@ -31,6 +32,7 @@ export { deepseekKey, deepseekProvider, type DeepSeekKey } from "./search/deepse
 export { kimiKey, kimiProvider, type KimiKey } from "./search/kimi.js";
 export type { BatchApi, BatchOutcome, ModelListResult, ModelProviderSpec, ModelProviderView, ModelWire, ProviderProfile, ProviderSignIn } from "./provider.js";
 export type { KeptTest } from "./kept-tests.js";
+export { BATCH_GATHER_MS, BATCH_POLL_MS, BatchFailed, BatchedModel, type BatchLanded } from "./batch.js";
 export { LlmError, MediaRefused, NativeMediaRefused, NativeSearchRefused, type LlmErrorResponse } from "./errors.js";
 export { OpenAiCompatible, type OpenAiConfig } from "./openai.js";
 export { AnthropicBatchApi, AnthropicModel, type AnthropicConfig } from "./anthropic.js";
@@ -258,6 +260,12 @@ declare module "cordis" {
   interface Context {
     llm: LlmService;
   }
+  interface Events {
+    /** A batched request's answer landed with nobody in this process waiting for it; asking again with its key collects it. */
+    "llm/batchLanded"(landed: BatchLanded): void;
+    /** The app's first window has loaded, or it opens none (emitted by the desktop app, declared by storage too). */
+    "app/started"(): void;
+  }
 }
 
 export const modelProfileSchema = z.object({
@@ -328,7 +336,7 @@ export async function completeJson<T>(model: ChatModel, schema: z.ZodType<T>, re
   for (let attempt = 0; attempt < (request.repair === false ? 1 : 2); attempt += 1) {
     const out = await collectWithin(
       (signal) => model.chat({ system: request.system, messages, json: model.capabilities.json, temperature: request.temperature ?? 0.2, maxTokens }, signal),
-      { label, signal: request.signal, deadline, timeoutMs: request.timeoutMs, streaming: model.capabilities.streaming }
+      { label, signal: request.signal, deadline, timeoutMs: request.timeoutMs, streaming: model.capabilities.streaming, answerWithinMs: model.capabilities.answerWithinMs }
     );
     if (spent) {
       spent.inputTokens += out.usage.inputTokens;
@@ -353,9 +361,9 @@ export async function completeJson<T>(model: ChatModel, schema: z.ZodType<T>, re
  */
 async function collectWithin(
   open: (signal: AbortSignal) => AsyncIterable<ChatEvent>,
-  opts: { label: string; signal?: AbortSignal; deadline?: AbortSignal; timeoutMs?: number; streaming: boolean }
+  opts: { label: string; signal?: AbortSignal; deadline?: AbortSignal; timeoutMs?: number; streaming: boolean; answerWithinMs?: number }
 ): Promise<Collected> {
-  const quietMs = opts.streaming ? COMPLETION_IDLE_MS : UNSTREAMED_ANSWER_MS;
+  const quietMs = opts.answerWithinMs ?? (opts.streaming ? COMPLETION_IDLE_MS : UNSTREAMED_ANSWER_MS);
   const idle = new AbortController();
   const signal = AbortSignal.any([idle.signal, ...(opts.signal ? [opts.signal] : []), ...(opts.deadline ? [opts.deadline] : [])]);
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -416,6 +424,7 @@ export class Llm extends Service implements LlmService {
   private lentRunning = 0;
   private lentWaiting: (() => void)[] = [];
   private calls: WorkerCallLog | null = null;
+  private batches: BatchStore | null = null;
   private refused = new RefusedMedia();
   private keptTests = new KeptTests();
   private testingNow = new Map<string, Promise<WorkerTest>>();
@@ -448,12 +457,20 @@ export class Llm extends Service implements LlmService {
     this.ctx.inject(["db"], (ctx) => {
       const dir = contract(ctx, "db")?.config.dir;
       this.keptTests.attach(dir && dir !== ":memory:" ? path.join(dir, "llm-tests.json") : null);
-      ctx.db.migrate("llm", [...WORKER_CALLS_MIGRATIONS, REFUSED_MEDIA_MIGRATION], { scope: "hub", tables: { ...WORKER_CALLS_TABLES, ...REFUSED_MEDIA_TABLES } });
+      ctx.db.migrate("llm", [...WORKER_CALLS_MIGRATIONS, REFUSED_MEDIA_MIGRATION, BATCHES_MIGRATION], { scope: "hub", tables: { ...WORKER_CALLS_TABLES, ...REFUSED_MEDIA_TABLES, ...BATCHES_TABLES } });
       ctx.effect(() => {
-        this.calls = new WorkerCallLog(ctx.db.hub);
+        const calls = new WorkerCallLog(ctx.db.hub);
+        const batches = new BatchStore(ctx.db.hub, { calls, apiOf: (id) => this.batchApiOf(id), emit: (landed) => this.ctx.emit("llm/batchLanded", landed), warn: (m) => this.ctx.logger.warn(m) });
+        this.calls = calls;
+        this.batches = batches;
         this.refused.attach(ctx.db.hub);
         this.refused.keepFor(this.models().profiles);
+        // once the app has started, so the plugins that collect answers are listening
+        const off = ctx.on("app/started", () => batches.start());
         return () => {
+          off();
+          batches.dispose();
+          this.batches = null;
           this.calls = null;
           this.refused.attach(null);
         };
@@ -657,6 +674,18 @@ export class Llm extends Service implements LlmService {
         }
       }
     };
+  }
+
+  private batchApiOf(profileId: string) {
+    const profile = this.models().profiles.find((p) => p.id === profileId);
+    return profile && this.kinds.get(profile.provider)?.batch?.(profile);
+  }
+
+  /** The profile's model answering through its provider's batch API; undefined when it has none or the hub is not open. */
+  batched(profileId: string): BatchedModel | undefined {
+    const profile = this.models().profiles.find((p) => p.id === profileId);
+    const api = this.batchApiOf(profileId);
+    return profile && api && this.batches ? new BatchedModel(api, profileId, this.batches, profile.model) : undefined;
   }
 
   private build(profile: ModelProfile): ChatModel {
