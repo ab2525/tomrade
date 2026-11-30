@@ -8,6 +8,8 @@ export interface NoteSearchInput {
   folder?: string;
   /** Leave out what the person keeps out of the agent index. */
   listedOnly?: boolean;
+  /** "all" (default): every word must appear. "any": at least one, ranked by BM25. */
+  match?: "all" | "any";
 }
 
 export interface NoteHit {
@@ -96,15 +98,23 @@ export function searchNotes(pool: Db, projectId: string, input: NoteSearchInput)
   const indexed = q.terms.filter((t) => [...t].length >= 3);
   // lower() on both sides: SQLite folds ASCII only, so a JS-lowered "Öl" would never meet an "Öl" in the text.
   const short = q.terms.filter((t) => [...t].length < 3);
+  const any = input.match === "any";
   const where: string[] = ["d.project_id = ?"];
   const params: unknown[] = [projectId];
   if (indexed.length) {
     where.push("plugin_notes_fts MATCH ?");
-    params.push(indexed.map((t) => `"${t.replace(/"/g, '""')}"`).join(" "));
+    params.push(indexed.map((t) => `"${t.replace(/"/g, '""')}"`).join(any ? " OR " : " "));
   }
-  for (const s of short) {
-    where.push("instr(lower(f.title || ' ' || f.path || ' ' || f.body), lower(?)) > 0");
-    params.push(s);
+  // ponytail: "any" with a trigram-able word skips words under three characters (FTS5 MATCH cannot sit inside an OR with instr); they count only when nothing else does
+  const shortCond = "instr(lower(f.title || ' ' || f.path || ' ' || f.body), lower(?)) > 0";
+  if (any && !indexed.length && short.length) {
+    where.push(`(${short.map(() => shortCond).join(" OR ")})`);
+    params.push(...short);
+  } else if (!any) {
+    for (const s of short) {
+      where.push(shortCond);
+      params.push(s);
+    }
   }
   for (const tag of q.tags) {
     where.push("d.id IN (SELECT doc_id FROM plugin_notes_tags WHERE project_id = ? AND (tag = ? OR substr(tag, 1, length(?) + 1) = ? || '/'))");
