@@ -127,6 +127,31 @@ export interface AgentReader {
     input: { title: string; body?: string | null; workType?: "coding" | "general" },
     opts?: { withinMs?: number; signal?: AbortSignal; keywordsOnly?: boolean }
   ): Promise<{ playbookId: string | null; workType: "coding" | "general"; source?: "llm" | "fallback" }>;
+  /** Past conversations, newest first. Default: Assistant ones, open or put away, at most 50 (200 at most). `since` keeps those updated at or after it. */
+  conversations(projectId: string, opts?: { since?: number; surfaces?: ("assistant" | "code" | "doctor")[]; archived?: boolean | "any"; limit?: number }): ConversationSummary[];
+  /** What was said in one conversation, oldest first after `afterSeq`; null when the project has no such conversation. At most 200 lines by default (1000 at most). */
+  conversationMessages(projectId: string, threadId: string, opts?: { afterSeq?: number; limit?: number }): ConversationLine[] | null;
+}
+
+export interface ConversationSummary {
+  id: string;
+  title: string;
+  surface: "assistant" | "code" | "doctor";
+  archived: boolean;
+  itemId: string | null;
+  /** What opened it, as the panel labels it. */
+  origins: string[];
+  createdAt: number;
+  updatedAt: number;
+  /** The last message's seq; 0 for none. */
+  lastSeq: number;
+}
+
+export interface ConversationLine {
+  seq: number;
+  role: "user" | "agent";
+  text: string;
+  at: number;
 }
 
 /** What this machine has of the tools Tomrade runs, `@tomradex/machine-setup`. */

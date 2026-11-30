@@ -466,6 +466,41 @@ export class AgentStore {
     this.db(projectId).prepare("UPDATE plugin_agent_threads SET waivers_json = ? WHERE id = ?").run(JSON.stringify([...set]), threadId);
   }
 
+  /** Threads for a reader outside Agent, with each one's last message seq from the same query. Never probes. */
+  conversations(projectId: string, o: { since: number; surfaces: ThreadSurface[]; archived: boolean | "any"; limit: number }): { thread: ThreadSummary; lastSeq: number }[] {
+    const where = ["project_id = ?", `surface IN (${o.surfaces.map(() => "?").join(",")})`, "updated_at >= ?"];
+    const args: (string | number)[] = [projectId, ...o.surfaces, o.since];
+    if (o.archived !== "any") {
+      where.push("archived = ?");
+      args.push(o.archived ? 1 : 0);
+    }
+    const rows = this.db(projectId)
+      .prepare(`SELECT t.*, (SELECT COALESCE(MAX(seq), 0) FROM plugin_agent_messages m WHERE m.thread_id = t.id) AS last_seq FROM plugin_agent_threads t WHERE ${where.join(" AND ")} ORDER BY updated_at DESC, id DESC LIMIT ?`)
+      .all(...args, o.limit) as (ThreadRow & { last_seq: number })[];
+    return rows.map((r) => ({ thread: this.toThread(r), lastSeq: r.last_seq }));
+  }
+
+  /** The text and question lines of a thread, oldest first; null when the project has no such thread. */
+  conversationLines(projectId: string, threadId: string, afterSeq: number, limit: number): { seq: number; role: "user" | "agent"; text: string; at: number }[] | null {
+    const db = this.db(projectId);
+    if (!db.prepare("SELECT 1 FROM plugin_agent_threads WHERE id = ? AND project_id = ?").get(threadId, projectId)) return null;
+    const lines: { seq: number; role: "user" | "agent"; text: string; at: number }[] = [];
+    // Paged in SQL by seq so the limit counts kept lines, not dropped rows.
+    let after = afterSeq;
+    while (lines.length < limit) {
+      const rows = db.prepare("SELECT seq, role, block_json, at FROM plugin_agent_messages WHERE thread_id = ? AND seq > ? AND role IN ('user', 'agent') ORDER BY seq ASC LIMIT 500").all(threadId, after) as { seq: number; role: "user" | "agent"; block_json: string; at: number }[];
+      for (const r of rows) {
+        after = r.seq;
+        const block = JSON.parse(r.block_json) as Block;
+        const text = block.type === "text" || block.type === "question" ? block.text.trim() : "";
+        if (text) lines.push({ seq: r.seq, role: r.role, text, at: r.at });
+        if (lines.length >= limit) break;
+      }
+      if (rows.length < 500) break;
+    }
+    return lines;
+  }
+
   /** Oldest first; `afterSeq` leaves out what a reader already holds (messages are only ever appended). */
   messages(projectId: string, threadId: string, afterSeq = 0): ThreadMessage[] {
     const rows = this.db(projectId).prepare("SELECT * FROM plugin_agent_messages WHERE thread_id = ? AND seq > ? ORDER BY seq ASC").all(threadId, afterSeq) as {

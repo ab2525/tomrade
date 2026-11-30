@@ -34,7 +34,7 @@ import { limitCause, untilLabel, type LimitCause } from "./limits.js";
 import { describeFailure, readableError, redactSecrets } from "./failure.js";
 import { conversationRecap, firstSentence, handoffRecap } from "./recap.js";
 import { ticketSpend, usageSummary, windowStart, type EngineUsage, type TicketSpend, type UsageRun, type UsageSummary } from "./usage.js";
-import { type AgentReader, bestEffort, contract, errorMessage, localeOf } from "@tomradex/contracts";
+import { type AgentReader, type ConversationLine, type ConversationSummary, bestEffort, contract, errorMessage, localeOf } from "@tomradex/contracts";
 
 /** Where a thread's engine would run, or the one reason it cannot yet. `code` is stable for the renderer to translate. */
 /** Which of these threads a plugin opened, and what to call that: thread id → label. */
@@ -1202,6 +1202,24 @@ export class Agent extends Service implements AgentReader {
     const schema = this.engines.get(engineId)?.options;
     if (!schema) return options;
     return schema.safeParse(this.optionsOf({ options }, engineId)).success ? options : null;
+  }
+
+  conversations(projectId: string, opts: Parameters<AgentReader["conversations"]>[1] = {}): ConversationSummary[] {
+    const rows = this.store.conversations(projectId, {
+      since: opts.since ?? 0,
+      surfaces: opts.surfaces?.length ? opts.surfaces : ["assistant"],
+      archived: opts.archived ?? "any",
+      limit: Math.min(Math.max(Math.floor(opts.limit ?? 50), 1), 200)
+    });
+    const lastSeq = new Map(rows.map((r) => [r.thread.id, r.lastSeq]));
+    return this.withOrigins(projectId, rows.map((r) => r.thread)).map((th) => ({
+      id: th.id, title: th.title, surface: th.surface as ConversationSummary["surface"], archived: th.archived, itemId: th.itemId,
+      origins: th.origins ?? [], createdAt: th.createdAt, updatedAt: th.updatedAt, lastSeq: lastSeq.get(th.id) ?? 0
+    }));
+  }
+
+  conversationMessages(projectId: string, threadId: string, opts: { afterSeq?: number; limit?: number } = {}): ConversationLine[] | null {
+    return this.store.conversationLines(projectId, threadId, opts.afterSeq ?? 0, Math.min(Math.max(Math.floor(opts.limit ?? 200), 1), 1000));
   }
 
   /** The engines that may take a code turn — a local coding agent, never the in-app model. */
