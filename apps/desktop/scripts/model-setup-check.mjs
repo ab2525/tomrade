@@ -5,6 +5,7 @@
  * refuses any key but "good", and answers the message "second" with a 503
  * three times running, so it outlasts the adapter's retries. A plugin that
  * adds a model provider offers its preset and sign-in like the app's own.
+ * Batch delivery is offered, and saved, only on Anthropic's own endpoint.
  *
  *   pnpm build:backend && pnpm dev:ui   then
  *   pnpm --filter @tomrade/desktop test:model-setup
@@ -191,6 +192,60 @@ const run = async () => {
   await sleep(2000);
   const answered = await $(`[...document.querySelectorAll('.ai-scroll .turn-ai')].pop()?.textContent ?? ''`);
   check("and the conversation answers through it", answered.includes("acme pong"), answered);
+
+  // ── batch delivery is offered on Anthropic's own endpoint only ───────
+  // api.anthropic.com answered here: it lists one model and refuses the key, so the save goes through "Save anyway"
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (!url.startsWith("https://api.anthropic.com/")) return realFetch(input, init);
+    if (url.includes("/models")) return new Response(JSON.stringify({ data: [{ id: "claude-sonnet-4-5", type: "model" }], has_more: false }), { headers: { "content-type": "application/json" } });
+    return new Response('{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}', { status: 401, headers: { "content-type": "application/json" } });
+  };
+  const saveAnyway = async () => {
+    await press(button("Save profile"));
+    await sleep(1500);
+    await press(button("Save anyway"));
+    await sleep(800);
+  };
+  const anthropic = () => profiles().find((p) => p.provider === "anthropic");
+  const editAnthropic = async () => {
+    await press(`[...document.querySelectorAll('.profile-row')].find((r) => r.textContent?.includes('claude-sonnet-4-5'))?.querySelector('button.btn-ghost')`);
+    await sleep(500);
+  };
+  await $(`document.dispatchEvent(new KeyboardEvent('keydown', { key: ',', metaKey: true, bubbles: true }));true`);
+  await sleep(800);
+  await press(`[...document.querySelectorAll('.dlg-nav .side-row')].find((r) => r.textContent?.trim() === 'Assistant')`);
+  await sleep(500);
+  await press(button("+ Anthropic"));
+  await sleep(400);
+  check("an Anthropic profile on api.anthropic.com offers the Batch API, with its trade-offs", (await $(`document.querySelector('#pfBatch')?.closest('.field')?.textContent ?? ''`)).includes("Half price"));
+  await fill("#pfKey", "sk-ant-fake");
+  await sleep(1500);
+  await $(`(() => { const s = document.querySelector('select#pfModel'); if (!s) return false; Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, 'claude-sonnet-4-5'); s.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
+  await sleep(800);
+  await press(`document.querySelector('#pfBatch')`);
+  await sleep(100);
+  await saveAnyway();
+  check("ticking it and saving stores batch: true", anthropic()?.batch === true, anthropic());
+  await editAnthropic();
+  check("and the form shows it ticked", (await $(`document.querySelector('#pfBatch')?.checked`)) === true);
+  await press(`document.querySelector('#pfBatch')`);
+  await sleep(100);
+  await saveAnyway();
+  check("unticking it and saving drops it", !!anthropic() && anthropic().batch !== true, anthropic());
+  await editAnthropic();
+  await $(`(() => { const s = document.querySelector('#pfProvider'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, 'openai-compatible'); s.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
+  await sleep(200);
+  check("another provider does not offer it", (await $(`!document.querySelector('#pfBatch')`)) === true);
+  await press(button("Cancel"));
+  await sleep(300);
+  ctx.settings.set({ ...ctx.settings.get(), models: { ...ctx.settings.get().models, profiles: profiles().map((p) => (p.provider === "anthropic" ? { ...p, baseURL: "https://proxy.example/anthropic" } : p)) } });
+  await sleep(500);
+  await editAnthropic();
+  check("nor does an Anthropic profile behind a proxy base URL", (await $(`!!document.querySelector('#pfProvider') && !document.querySelector('#pfBatch')`)) === true);
+  await press(button("Cancel"));
+  globalThis.fetch = realFetch;
   check("harness reached the end", true);
 };
 

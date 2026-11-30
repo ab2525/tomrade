@@ -227,7 +227,9 @@ export function ProfileForm({ profile, onSave, onCancel }: { profile: ModelProfi
   const valid = draft.model.trim().length > 0 && (!kind.keyRequired || draft.apiKey.trim().length > 0);
   const host = hostOf(draft.baseURL || kind.baseURL.default);
   const keyPage = keyPageFor(host, presets, kinds);
-  const candidate = (): ModelProfile => ({ ...draft, title: draft.title || draft.model });
+  // the batch endpoint is the provider's own: a proxy in front of it may not have one
+  const batchOffered = kind.batch && (!draft.baseURL || hostOf(draft.baseURL) === "api.anthropic.com");
+  const candidate = (): ModelProfile => ({ ...draft, title: draft.title || draft.model, batch: batchOffered && draft.batch ? true : undefined });
   // A wrong key or address shows here, at save, not in the first conversation. A rate limit means the key works.
   const checkAndSave = async () => {
     asked.current += 1;
@@ -316,6 +318,15 @@ export function ProfileForm({ profile, onSave, onCancel }: { profile: ModelProfi
       </div>
       <ModelPickField draft={draft} host={host || t("settingsDialog.theEndpoint")} keyRequired={kind.keyRequired} onChange={set} onPicked={(model) => void tryModel(model)} />
       {kind.chat && <ModelMediaLine draft={draft} host={host || t("settingsDialog.theEndpoint")} defaultInput={kind.defaultInput} />}
+      {batchOffered && (
+        <div className="field">
+          <label className="row" style={{ gap: "var(--space-2)" }}>
+            <input id="pfBatch" type="checkbox" checked={!!draft.batch} onChange={(e) => set({ batch: e.target.checked })} />
+            {t("settingsDialog.profileBatch")}
+          </label>
+          <span className="meta-txt">{t("settingsDialog.profileBatchNote")}</span>
+        </div>
+      )}
       {problem && (
         <div className="profile-problem" role="alert">
           <p>{t(refusal === "method" ? "settingsDialog.profileCheck_modelMethod" : refusal === "tier" ? "settingsDialog.profileCheck_modelTier" : PROFILE_CHECK_KEY[problem.kind], { host: host || t("settingsDialog.theEndpoint"), model: draft.model })}</p>
