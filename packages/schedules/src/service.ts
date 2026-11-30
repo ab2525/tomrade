@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { Context, Service } from "cordis";
 import { z } from "zod";
-import { languageTag, wordsLocale, type Author, type LanguageTag, type Priority } from "@tomradex/domain";
+import type {} from "@tomradex/write";
+import { languageTag, wordsLocale, type Author, type Item, type LanguageTag, type Priority } from "@tomradex/domain";
 import type {} from "@tomradex/agent";
 import type {} from "@tomradex/boards";
 import type {} from "@tomradex/code-link";
@@ -239,6 +240,14 @@ export class Schedules extends Service {
     // a wake-up held up by a busy conversation goes as soon as the run ends
     this.home.on("agent/run-ended", (_run, thread) => {
       if (this.wakeups.hasPending(thread.projectId, thread.id)) void this.tick();
+    });
+    // only makes a status wake-up sooner; the tick decides
+    this.home.on("write/committed", (intent) => {
+      if (intent.entity !== "item" || intent.op !== "update") return;
+      const before = intent.before as Item | null;
+      const after = intent.after as Item | null;
+      if (!before || !after || before.status === after.status) return;
+      if (this.wakeups.hasPendingStatus(intent.projectId)) queueMicrotask(() => void this.tick());
     });
     this.home.on("agent/thread-deleted", (projectId, threadId) => this.wakeups.removeThread(projectId, threadId));
     void this.tick();

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Context } from "cordis";
 import { z } from "zod";
-import type { LanguageTag } from "@tomradex/domain";
+import { ITEM_STATUSES, type ItemStatus, type LanguageTag } from "@tomradex/domain";
 import { untilLabel } from "@tomradex/agent";
 import { errorMessage } from "@tomradex/contracts";
 import { defineTool, requireProjectId, type ToolInvocation } from "@tomradex/tools";
@@ -17,7 +17,7 @@ const MAX_PER_THREAD = 3;
 const MAX_PER_PROJECT = 20;
 const MAX_DEPTH = 3;
 
-export type WakeupTrigger = { kind: "time"; dueAt: number };
+export type WakeupTrigger = { kind: "time"; dueAt: number } | { kind: "status"; itemId: string; key: string; status: ItemStatus };
 export type WakeupState = "pending" | "fired" | "expired" | "cancelled" | "failed";
 
 export interface Wakeup {
@@ -74,19 +74,32 @@ const OFFSET = /(Z|[+-]\d{2}:?\d{2})$/i;
 
 export const WakeupWhen = z.union([
   z.strictObject({ afterMinutes: z.number().int().min(1).max(4320) }),
-  z.strictObject({ at: z.string().min(1) })
+  z.strictObject({ at: z.string().min(1) }),
+  z.strictObject({ onItemStatus: z.strictObject({ key: z.string().min(1), status: z.enum(ITEM_STATUSES as [ItemStatus, ...ItemStatus[]]) }) })
 ]);
 
-/** The one place a trigger kind is described and evaluated; TOM-33 adds its own case. */
+const STATUS_WORD = { backlog: "statusBacklog", todo: "statusTodo", doing: "statusDoing", verifying: "statusVerifying", done: "statusDone", cancelled: "statusCancelled" } as const;
+const statusName = (s: ItemStatus, locale: LanguageTag) => SCHEDULE_WORDS(locale)(STATUS_WORD[s]);
+
+/** The one place a trigger kind is described and evaluated. */
 function describe(t: WakeupTrigger, locale: LanguageTag, now: number): string {
   switch (t.kind) {
     case "time": return SCHEDULE_WORDS(locale)("wakeupAt", { time: untilLabel(t.dueAt, locale, now) });
+    case "status": return SCHEDULE_WORDS(locale)("wakeupOnStatus", { key: t.key, status: statusName(t.status, locale) });
   }
 }
 
 /** Why it fired, in words that do not depend on when the tick ran: a re-send after a crash must be the same input. */
-function evaluate(t: WakeupTrigger, locale: LanguageTag, now: number): string | null {
+function evaluate(t: WakeupTrigger, locale: LanguageTag, now: number, item: () => { status: ItemStatus } | null): string | null {
+  const w = SCHEDULE_WORDS(locale);
   switch (t.kind) {
+    case "status": {
+      const it = item();
+      if (!it) return w("wakeupReasonDeleted", { key: t.key });
+      if (it.status === t.status) return w("wakeupReasonStatus", { key: t.key, status: statusName(t.status, locale) });
+      if (it.status === "done" || it.status === "cancelled") return w("wakeupReasonEnded", { key: t.key, status: statusName(it.status, locale), target: statusName(t.status, locale) });
+      return null;
+    }
     case "time": return t.dueAt <= now ? SCHEDULE_WORDS(locale)("wakeupReasonTime", { time: untilLabel(t.dueAt, locale, t.dueAt) }) : null;
   }
 }
@@ -115,10 +128,25 @@ export class Wakeups {
     return due;
   }
 
-  schedule(projectId: string, threadId: string, runId: string | null, when: z.output<typeof WakeupWhen>, note: string, now = Date.now()): Wakeup {
-    const dueAt = "afterMinutes" in when ? now + when.afterMinutes * MINUTE : this.resolveTime(when.at, now);
-    if (dueAt < now + MINUTE) throw new Error("A wake-up must be at least 1 minute ahead");
-    if (dueAt > now + HORIZON) throw new Error("A wake-up can be at most 72 hours ahead");
+  schedule(projectId: string, threadId: string, runId: string | null, when: z.output<typeof WakeupWhen>, note: string, now = Date.now(), expiresAfterMinutes?: number): Wakeup {
+    const onStatus = "onItemStatus" in when ? when.onItemStatus : null;
+    if (expiresAfterMinutes !== undefined && !onStatus) throw new Error("expiresAfterMinutes only goes with onItemStatus");
+    let trigger: WakeupTrigger;
+    let dueAt: number | null = null;
+    let expiresAt: number;
+    if (onStatus) {
+      const item = this.ctx.items.getByKey(projectId, onStatus.key);
+      if (!item) throw new Error(`No ticket ${onStatus.key}`);
+      if (item.status === onStatus.status) throw new Error(SCHEDULE_WORDS(this.locale())("wakeupAlready", { key: item.key, status: statusName(item.status, this.locale()) }));
+      trigger = { kind: "status", itemId: item.id, key: item.key, status: onStatus.status };
+      expiresAt = now + (expiresAfterMinutes ?? 1440) * MINUTE;
+    } else {
+      dueAt = "afterMinutes" in when ? now + when.afterMinutes * MINUTE : this.resolveTime((when as { at: string }).at, now);
+      if (dueAt < now + MINUTE) throw new Error("A wake-up must be at least 1 minute ahead");
+      if (dueAt > now + HORIZON) throw new Error("A wake-up can be at most 72 hours ahead");
+      trigger = { kind: "time", dueAt };
+      expiresAt = dueAt + GRACE;
+    }
     const db = this.db(projectId);
     const pending = db.prepare("SELECT id FROM plugin_schedules_wakeups WHERE thread_id = ? AND state = 'pending' ORDER BY created_at").all(threadId) as { id: string }[];
     if (pending.length >= MAX_PER_THREAD) throw new Error(`This conversation already has ${MAX_PER_THREAD} pending wake-ups (${pending.map((p) => p.id).join(", ")}). Cancel one with cancel_wakeup first.`);
@@ -128,10 +156,9 @@ export class Wakeups {
     const depth = parent ? parent.depth + 1 : 0;
     if (depth >= MAX_DEPTH) throw new Error(`Wake-ups cannot chain more than ${MAX_DEPTH} deep without the person writing in between.`);
     const id = randomUUID();
-    const trigger: WakeupTrigger = { kind: "time", dueAt };
     db.prepare(
       "INSERT INTO plugin_schedules_wakeups (id, project_id, thread_id, trigger_json, note, due_at, expires_at, depth, created_run_id, created_at, state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')"
-    ).run(id, projectId, threadId, JSON.stringify(trigger), note, dueAt, dueAt + GRACE, depth, runId, now);
+    ).run(id, projectId, threadId, JSON.stringify(trigger), note, dueAt, expiresAt, depth, runId, now);
     this.changed(projectId);
     return this.get(projectId, id)!;
   }
@@ -152,6 +179,11 @@ export class Wakeups {
   hasPending(projectId: string, threadId: string): boolean {
     if (!this.ctx.db.has(projectId)) return false;
     return !!this.db(projectId).prepare("SELECT 1 FROM plugin_schedules_wakeups WHERE thread_id = ? AND state = 'pending' LIMIT 1").get(threadId);
+  }
+
+  hasPendingStatus(projectId: string): boolean {
+    if (!this.ctx.db.has(projectId)) return false;
+    return !!this.db(projectId).prepare("SELECT 1 FROM plugin_schedules_wakeups WHERE state = 'pending' AND trigger_json LIKE '%\"kind\":\"status\"%' LIMIT 1").get();
   }
 
   /** The card the conversation shows for a wake-up; one id, so every state change updates the same card. */
@@ -205,7 +237,7 @@ export class Wakeups {
           db.prepare("DELETE FROM plugin_schedules_wakeups WHERE id = ?").run(wake.id);
           continue;
         }
-        const reason = evaluate(wake.trigger, locale, now);
+        const reason = evaluate(wake.trigger, locale, now, () => (wake.trigger.kind === "status" ? this.ctx.items.get(projectId, wake.trigger.itemId) : null));
         if (reason === null) {
           if (now >= wake.expiresAt) this.finish(projectId, wake.id, "expired", w("wakeupExpired", { trigger: describe(wake.trigger, locale, now), time: untilLabel(wake.expiresAt, locale, now) }), now);
           continue;
@@ -243,10 +275,10 @@ export class Wakeups {
         mcp: "run",
         description:
           "Ask Tomrade to give this same conversation one more turn later, once, at a time: `{ afterMinutes }` (1-4320) or `{ at }` (a local HH:MM, its next occurrence, or an ISO 8601 datetime with an offset; 1 minute to 72 hours ahead). `note` says what you will do when woken. At most 3 pending per conversation. Tell the person when it will come.",
-        input: z.object({ when: WakeupWhen, note: z.string().min(1).max(300) }),
-        execute: ({ when, note }, inv) => {
+        input: z.object({ when: WakeupWhen, note: z.string().min(1).max(300), expiresAfterMinutes: z.number().int().min(5).max(4320).optional() }),
+        execute: ({ when, note, expiresAfterMinutes }, inv) => {
           const { projectId, run } = own("schedule_wakeup", inv);
-          const wake = this.schedule(projectId, run.threadId, run.id, when, note);
+          const wake = this.schedule(projectId, run.threadId, run.id, when, note, Date.now(), expiresAfterMinutes);
           const w = SCHEDULE_WORDS(this.locale());
           // in the run's own turn, so the block sits where the agent said it; no active run (a bare call) still posts it
           try { this.ctx.agent.setCard(run.id, this.card(wake)); } catch { this.ctx.agent.postCard(projectId, run.threadId, this.card(wake), "ai:automation"); }
