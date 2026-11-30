@@ -508,6 +508,12 @@ plugins:
   # search, links kept when a note moves. Optional — Files is the same without it.
   - id: notes
     name: "@tomradex/notes"
+  # Off until switched on in Settings → Manage plugins: lets an agent read past
+  # Assistant conversations, which is why it is opt-in.
+  - id: memory
+    name: "@tomradex/memory"
+    title: Memory
+    disabled: true
   - id: mcp
     name: "@tomradex/mcp"
     config:

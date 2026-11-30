@@ -73,6 +73,7 @@ Every package keeps `"private": true`, so `npm publish` from a source folder fai
 | `github` | The one GitHub account this machine uses: token, REST client, git credential helper. | `github` | git, storage |
 | `files` | A project's files: a versioned folder tree, backends, sync, conflicts, pinned versions. | `files` | agent, boards, contributions, git, hub, items, oplog, storage, tools, write |
 | `files-github` | GitHub as where a project's files are shared. | — | files, github |
+| `memory` | Off by default: tools to list and read past Assistant conversations and record how far each is distilled. | — | agent (contract), tools |
 | `notes` | Files read as notes: wiki links, backlinks, tags, full-text search, the journal. | `notes` | files, tools |
 | `repos` | The code repositories workstreams stand for, their checkouts, agent worktrees. | `repos` | boards, git, hub, storage, tools |
 | `code-link` | A ticket's branches, pull requests and coding sessions; status from git; Start; a finished ticket's worktree removed once nothing in it would be lost; a ticket's changes as a diff, by branch, commit, working tree, review or one run of an agent. | `codeLink` | agent, boards, contributions, engine-kit, git, github, herdr, hub, items, llm, mcp, plugin-sdk, repos, storage, tools, write |

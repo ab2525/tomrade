@@ -126,6 +126,7 @@
     "@tomradex/files-github": "workspace:*",
     "@tomradex/git": "workspace:*",
     "@tomradex/github": "workspace:*",
+    "@tomradex/memory": "workspace:*",
     "@tomradex/notes": "workspace:*",
     "@tomradex/hub": "workspace:*",
     "@tomradex/hub-cloud": "workspace:*",
