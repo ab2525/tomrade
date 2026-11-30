@@ -187,3 +187,39 @@ it("deleting the thread deletes its wake-ups; an archived thread's ends failed",
     await t.ctx.fiber.dispose();
   }
 });
+
+it("posts one wakeup card and every state change updates that same card; the IPC cancel refuses a finished one", async () => {
+  const t = await boot();
+  try {
+    const cards = () => t.ctx.agent.store.cards(t.project.id, t.thread.id).filter((c) => c.schema === "wakeup");
+    const row = (id: string, due: number) => t.ctx.db.for(t.project.id).prepare("UPDATE plugin_schedules_wakeups SET due_at = ?, expires_at = ?, trigger_json = ? WHERE id = ?").run(due, due + 24 * HOUR, JSON.stringify({ kind: "time", dueAt: due }), id);
+    const a = t.call("schedule_wakeup", { when: { afterMinutes: 30 }, note: "a" }).id as string;
+    expect(cards()).toHaveLength(1);
+    expect(cards()[0]).toMatchObject({ id: `wakeup:${a}`, title: "Wake-up", data: { state: "pending", note: "a", outcome: null } });
+    row(a, T0 + 30 * MIN);
+    await t.ctx.schedules.tick(T0 + 30 * MIN);
+    await settle();
+    expect(cards()).toHaveLength(1);
+    expect((cards()[0]!.data as any).state).toBe("fired");
+
+    const b = t.call("schedule_wakeup", { when: { afterMinutes: 30 }, note: "b" }).id as string;
+    expect(cards()).toHaveLength(2);
+    await t.ctx.schedules.wakeups.cancel(t.project.id, null, b);
+    expect(cards()).toHaveLength(2);
+    expect(cards().find((c) => c.id === `wakeup:${b}`)!.data).toMatchObject({ state: "cancelled", outcome: "Cancelled" });
+    expect(() => t.w.cancel(t.project.id, null, b)).toThrow(/already finished/);
+    expect(() => t.w.cancel(t.project.id, null, a)).toThrow(/already fired/);
+
+    const c = t.call("schedule_wakeup", { when: { afterMinutes: 30 }, note: "c" }).id as string;
+    row(c, T0 + 5 * MIN);
+    t.ctx.db.for(t.project.id).prepare("UPDATE plugin_schedules_wakeups SET expires_at = ? WHERE id = ?").run(T0 + 6 * MIN, c);
+    await t.ctx.schedules.tick(T0 + 7 * MIN);
+    expect(cards()).toHaveLength(3);
+    expect(cards().find((x) => x.id === `wakeup:${c}`)!.data).toMatchObject({ state: "expired" });
+    t.heard.length = 0;
+    await settle();
+    expect(t.heard).toEqual([]);
+  } finally {
+    await t.ctx.fiber.dispose();
+  }
+});
