@@ -11,7 +11,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { Db } from "@tomradex/db";
 import { Settings } from "@tomradex/settings";
-import { BATCH_GATHER_MS, BATCH_POLL_MS, BatchPending, FakeChatModel, Llm, type BatchApi, type BatchOutcome, type ChatEvent, type ChatRequest, type ModelProviderSpec } from "@tomradex/llm";
+import { BATCH_GATHER_MS, BATCH_POLL_MS, BatchPending, FakeChatModel, Llm, MODELS_SECTION, type BatchApi, type BatchOutcome, type ChatEvent, type ChatRequest, type ModelProviderSpec } from "@tomradex/llm";
 
 type Result = { customId: string; outcome: BatchOutcome; events: ChatEvent[] };
 
@@ -52,9 +52,10 @@ afterEach(() => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-async function start(opts: { batch?: boolean; worker?: string; standard?: string } = {}) {
+async function start(opts: { batch?: boolean; worker?: string; standard?: string; draft?: string } = {}) {
   const { api, submits, finish } = fakeApi();
   const standard = new FakeChatModel(() => ({ text: opts.standard ?? '{"n":1}' }));
+  const drafter = new FakeChatModel(() => ({ text: '{"n":3}' }));
   const home = fs.mkdtempSync(path.join(dir, "ctx-"));
   const ctx = new Context();
   await ctx.plugin(Db, { dir: home });
@@ -72,19 +73,21 @@ async function start(opts: { batch?: boolean; worker?: string; standard?: string
     list: async () => ({ ok: true, models: null, capabilities: {} }),
     usable: (listed) => listed,
     capabilities: () => undefined,
-    build: () => standard,
+    build: (p) => (p.id === "d" ? drafter : standard),
     batch: () => api
   };
   llm.registerProvider(provider);
   const profile = { id: "p", title: "Batchy", provider: "fake", apiKey: "", model: "m1", ...(opts.batch === false ? {} : { batch: true }) };
-  ctx.settings.set({ ...ctx.settings.get(), models: { profiles: [profile], roles: { worker: opts.worker ?? "" } } });
+  const drafty = { id: "d", title: "Drafty", provider: "fake", apiKey: "", model: "m2", batch: true };
+  ctx.settings.set({ ...ctx.settings.get(), models: { profiles: opts.draft === undefined ? [profile] : [profile, drafty], roles: { worker: opts.worker ?? "", ...(opts.draft === undefined ? {} : { draft: opts.draft }) } } });
   ctx.emit("app/started");
   const lentAsked: ChatRequest[] = [];
   const lent = new FakeChatModel((r) => (lentAsked.push(r), { text: '{"n":2}' }));
   const lend = () => llm.lend({ id: "a", title: "Agent A", ready: async () => true, model: lent });
   const calls = () => ctx.db.hub.prepare("SELECT ok, delivery FROM plugin_llm_worker_calls ORDER BY delivery").all() as { ok: number; delivery: string }[];
+  const sources = () => ctx.db.hub.prepare("SELECT source, title, delivery FROM plugin_llm_worker_calls ORDER BY at, delivery").all() as { source: string; title: string; delivery: string }[];
   const row = (key: string) => ctx.db.hub.prepare("SELECT status FROM plugin_llm_batches WHERE key = ?").get(key) as { status: string } | undefined;
-  return { llm, standard, submits, finish, lend, lentAsked, calls, row };
+  return { llm, standard, drafter, submits, finish, lend, lentAsked, calls, sources, row };
 }
 
 const ask = { system: "s", user: "u", purpose: "inbox" as const, delivery: "batch" as const, key: "k" };
@@ -162,4 +165,66 @@ it("leaves the profile un-cooled after BatchPending, so the next standard call i
 it("refuses a batch call without a key", async () => {
   const t = await start();
   await expect(t.llm.completeJson(schema, { system: "s", user: "u", delivery: "batch" })).rejects.toThrow(/needs a key/);
+});
+
+const draftAsk = { ...ask, role: "draft" as const };
+
+it("sends a draft call to the draft profile: batch, its repair and its standard fallback, recorded under that profile", async () => {
+  const t = await start({ batch: false, draft: "d" });
+  t.lend();
+  expect(await t.llm.workerBatches()).toBe(false);
+  expect(await t.llm.workerBatches("draft")).toBe(true);
+  // the worker call is untouched
+  expect(await t.llm.completeJson(schema, { system: "s", user: "u" })).toEqual({ n: 1 });
+
+  const answer = t.llm.completeJson(schema, { ...draftAsk, preferEngine: "a" });
+  await vi.advanceTimersByTimeAsync(BATCH_GATHER_MS);
+  expect(t.submits[0]![0]!.request.batch).toEqual({ key: "k", purpose: "inbox", source: "profile:d", title: "Drafty" });
+  t.finish(1, "not json");
+  await vi.advanceTimersByTimeAsync(BATCH_POLL_MS);
+  expect(await answer).toEqual({ n: 3 });
+  expect(t.drafter.requests).toHaveLength(1);
+
+  await expect(t.llm.completeJson(schema, { ...draftAsk, key: "k2", timeoutMs: 0 })).rejects.toBeInstanceOf(BatchPending);
+  await vi.advanceTimersByTimeAsync(BATCH_GATHER_MS);
+  t.finish(2, "expired");
+  await vi.advanceTimersByTimeAsync(BATCH_POLL_MS);
+  expect(await t.llm.completeJson(schema, { ...draftAsk, key: "k2", timeoutMs: 0 })).toEqual({ n: 3 });
+  expect(t.drafter.requests).toHaveLength(2);
+  expect(t.standard.requests).toHaveLength(1);
+  expect(t.lentAsked).toHaveLength(0);
+  expect(t.sources().filter((r) => r.source !== "profile:p")).toEqual(expect.arrayContaining([
+    { source: "profile:d", title: "Drafty", delivery: "batch" },
+    { source: "profile:d", title: "Drafty", delivery: "standard" }
+  ]));
+  expect(t.sources().some((r) => r.source.startsWith("lent:"))).toBe(false);
+});
+
+it("throws a draft profile's failure without a stand-in", async () => {
+  const t = await start({ draft: "d" });
+  t.lend();
+  t.drafter.chat = async function* () {
+    yield* [];
+    throw new Error("draft key out of credit");
+  };
+  await expect(t.llm.completeJson(schema, { system: "s", user: "u", role: "draft" })).rejects.toThrow(/out of credit/);
+  expect(t.lentAsked).toHaveLength(0);
+});
+
+it("treats a draft call as a worker call when roles.draft is empty or names a deleted profile", async () => {
+  for (const draft of ["", "gone"]) {
+    const t = await start({ draft });
+    expect(await t.llm.workerBatches("draft")).toBe(true);
+    const answer = t.llm.completeJson(schema, draftAsk);
+    await vi.advanceTimersByTimeAsync(BATCH_GATHER_MS);
+    expect(t.submits[0]![0]!.request.batch).toMatchObject({ source: "profile:p", title: "Batchy" });
+    t.finish(1, '{"n":7}');
+    await vi.advanceTimersByTimeAsync(BATCH_POLL_MS);
+    expect(await answer).toEqual({ n: 7 });
+    expect(t.drafter.requests).toHaveLength(0);
+  }
+});
+
+it("loads saved roles without a draft as the worker's", () => {
+  expect(MODELS_SECTION.schema.parse({ roles: { worker: "p" } }).roles).toEqual({ worker: "p", draft: "" });
 });

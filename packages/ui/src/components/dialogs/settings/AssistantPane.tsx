@@ -23,6 +23,7 @@ import { McpLinkSection } from "../McpLinkSection";
 import { ProfileForm, SearchRouteLine, providerOf } from "./ModelProfiles";
 import { PickSelect } from "~/components/ui/pick-select";
 import { ScopeTag } from "./ScopeTag";
+import { DraftRole, withRole, withoutProfile } from "./DraftRole";
 
 // The app's own presets keep their translated names; a provider's other presets show the title it gives.
 const PRESET_TITLES: Record<string, MessageKey> = {
@@ -35,7 +36,7 @@ const PRESET_TITLES: Record<string, MessageKey> = {
   ollama: "settingsDialog.presetOllama"
 };
 
-const EMPTY_MODELS: ModelsSettings = { profiles: [], roles: { worker: "" } };
+const EMPTY_MODELS: ModelsSettings = { profiles: [], roles: { worker: "", draft: "" } };
 // LENT_WORKER in @tomradex/llm: roles.worker naming a signed-in local agent
 const LENT_WORKER = "lent:";
 const EMPTY_AGENT: AgentSettings = { defaultEngine: "tomrade", confirmWritesOver: 0, resumeAfterLimit: true, maxRunMinutes: 15, engines: {}, playbookChoices: {} };
@@ -94,10 +95,7 @@ export function AssistantPane({
     setEditing(null);
   };
 
-  const remove = (id: string) => {
-    const profiles = models.profiles.filter((p) => p.id !== id);
-    saveModels({ profiles, roles: { worker: models.roles.worker === id ? "" : models.roles.worker } });
-  };
+  const remove = (id: string) => saveModels(withoutProfile(models, id));
 
   const row = (e: EngineView) => (
     <EngineRow
@@ -278,7 +276,7 @@ function WorkerRole({ models, onSave }: { models: ModelsSettings; onSave: (next:
           id="role-worker"
           className="input"
           value={models.roles.worker}
-          onChange={(e) => onSave({ ...models, roles: { worker: e.target.value } })}
+          onChange={(e) => onSave(withRole(models, "worker", e.target.value))}
         >
           <option value="">{t("settingsDialog.workerAuto")}</option>
           {models.profiles.map((p) => (
@@ -299,6 +297,7 @@ function WorkerRole({ models, onSave }: { models: ModelsSettings; onSave: (next:
           </span>
         )}
       </div>
+      <DraftRole models={models} onSave={onSave} />
     </div>
   );
 }

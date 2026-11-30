@@ -15,14 +15,16 @@ class FakeLlm extends Service {
   batches = true;
   held = { write: true, proof: true };
   failing = { write: false, proof: false };
-  asked: { key?: string; user: string; delivery?: string; purpose?: string }[] = [];
+  asked: { key?: string; user: string; delivery?: string; purpose?: string; role?: string }[] = [];
+  batchesAsked: (string | undefined)[] = [];
   constructor(ctx: Context) {
     super(ctx, "llm");
   }
-  async workerBatches() {
+  async workerBatches(role?: string) {
+    this.batchesAsked.push(role);
     return this.batches;
   }
-  async completeJson(_schema: unknown, request: { key?: string; user: string; delivery?: string; purpose?: string }) {
+  async completeJson(_schema: unknown, request: { key?: string; user: string; delivery?: string; purpose?: string; role?: string }) {
     this.asked.push(request);
     const step = request.key!.endsWith(":proof") ? "proof" : "write";
     if (this.failing[step]) throw new Error("the model fell over");
@@ -119,7 +121,8 @@ describe("queue_batch_draft", () => {
     expect(out).toEqual({ queued: true, note: expect.stringContaining("End your session now") });
     const key = `batch-draft:${t.f.project.id}:${ticket.id}:1`;
     expect(t.jobs()).toEqual([{ key, stage: "writing", round: 1, error: null }]);
-    expect(t.llm.asked[0]).toMatchObject({ key: `${key}:write`, delivery: "batch", user: expect.stringContaining("Write the release notes.\n\nBRIEF\nFacts: shipped X") });
+    expect(t.llm.batchesAsked).toEqual(["draft"]);
+    expect(t.llm.asked[0]).toMatchObject({ key: `${key}:write`, delivery: "batch", role: "draft", user: expect.stringContaining("Write the release notes.\n\nBRIEF\nFacts: shipped X") });
     expect(t.f.ctx.batchDraft.pending(t.f.project.id, ticket.id)).toBe(true);
 
     t.llm.held.write = false;
@@ -164,7 +167,7 @@ describe("queue_batch_draft", () => {
     t.land(`${key}:write`);
     await vi.waitFor(() => expect(t.jobs()[0]!.stage).toBe("proofreading"));
     expect(t.notes(ticket.id)).toEqual(["# Release notes\n"]);
-    expect(t.llm.asked.at(-1)).toMatchObject({ key: `${key}:proof`, delivery: "batch", purpose: "plugin:batch-draft:proofread", user: "BRIEF\nFacts: shipped X (PR #1). Tone: plain.\n\nDRAFT\n# Release notes\n" });
+    expect(t.llm.asked.at(-1)).toMatchObject({ key: `${key}:proof`, delivery: "batch", role: "draft", purpose: "plugin:batch-draft:proofread", user: "BRIEF\nFacts: shipped X (PR #1). Tone: plain.\n\nDRAFT\n# Release notes\n" });
     let item = t.f.items.get(t.f.project.id, ticket.id)!;
     expect(item.evidence.submissions).toEqual([]);
     expect(t.f.ctx.batchDraft.pending(t.f.project.id, ticket.id)).toBe(true);

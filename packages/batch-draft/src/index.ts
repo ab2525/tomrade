@@ -103,7 +103,7 @@ export class BatchDraft extends Service {
     if (item.workType !== "general") throw new Error(`${item.key} is a ${item.workType} ticket; batch drafts are for general tickets`);
     await this.brief(projectId, brief);
     if (this.pending(projectId, item.id)) throw new Error(`A batch draft for ${item.key} is already on its way; wait for it to land`);
-    if (!(await this.home.llm.workerBatches())) throw new Error("Batch delivery is off for the worker profile, so write the document yourself in this session; that is cheaper than a fresh standard request");
+    if (!(await this.home.llm.workerBatches("draft"))) throw new Error("Batch delivery is off for the worker profile, so write the document yourself in this session; that is cheaper than a fresh standard request");
     this.home.files.pathFor(projectId, item.id, outputPath);
     const db = this.home.db.hub;
     const round = ((db.prepare(`SELECT MAX(round) AS n FROM ${TABLE} WHERE project_id = ? AND item_id = ?`).get(projectId, item.id) as { n: number | null }).n ?? 0) + 1;
@@ -158,6 +158,7 @@ export class BatchDraft extends Service {
       delivery: "batch",
       key: `${job.key}:write`,
       timeoutMs: 0,
+      role: "draft",
       purpose: "plugin:batch-draft:write"
     });
     const save = async (markdown: string) => {
@@ -181,6 +182,7 @@ export class BatchDraft extends Service {
           delivery: "batch",
           key: `${job.key}:proof`,
           timeoutMs: 0,
+          role: "draft",
           purpose: "plugin:batch-draft:proofread"
         });
         markdown = proof.markdown;
