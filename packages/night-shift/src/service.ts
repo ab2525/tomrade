@@ -369,6 +369,7 @@ export class NightShifts extends Service {
       case "found": return w("foundFrom", { key: why.fromKey, text: why.text });
       case "switched": return w(why.cause === "balance" ? "switchedBalance" : "switchedLimit", { from: this.engineTitle(why.from), to: this.engineTitle(why.to) });
       case "no-engine": return w("noEngine", { engine: this.engineTitle(why.engine) });
+      case "waits-batch": return w("waitsBatch");
     }
   }
 
@@ -783,6 +784,8 @@ export class NightShifts extends Service {
   private factsOf(shift: NightShift, now: number): (itemId: string) => TicketFacts {
     const { projectId } = shift;
     const cache = new Map<string, TicketFacts>();
+    // Optional: night-shift does not depend on @tomradex/batch-draft.
+    const batchDraft: { pending(projectId: string, itemId: string): boolean } | undefined = this.home.get("batchDraft");
     const read = (ticket: ShiftTicket): TicketFacts => {
       const item = this.home.items.get(projectId, ticket.itemId);
       const blockers = (item?.blockedBy ?? []).flatMap((id) => {
@@ -795,7 +798,7 @@ export class NightShifts extends Service {
       const interrupted = !!ticket.threadId && !!this.home.agent.store.interruptedRun(projectId, ticket.threadId);
       // A limit past its time has lifted, whether or not its timer has said so yet.
       const session = this.sessionFacts(shift, ticket);
-      return { status: item?.status ?? null, blockers, session, parkedUntil: parked && parked.until > now ? parked.until : null, interrupted, outOfBalance: session?.state === "error" && looksOutOfBalance(session.summary) };
+      return { status: item?.status ?? null, blockers, session, parkedUntil: parked && parked.until > now ? parked.until : null, interrupted, outOfBalance: session?.state === "error" && looksOutOfBalance(session.summary), awaitingBatch: batchDraft?.pending(projectId, ticket.itemId) ?? false };
     };
     return (itemId) => {
       const known = cache.get(itemId);

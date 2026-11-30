@@ -13,9 +13,9 @@ import { BatchDraft } from "@tomradex/batch-draft";
 class FakeLlm extends Service {
   static provide = "llm";
   batches = true;
-  held = true;
-  failing = false;
-  asked: { key?: string; user: string; delivery?: string; role?: string }[] = [];
+  held = { write: true, proof: true };
+  failing = { write: false, proof: false };
+  asked: { key?: string; user: string; delivery?: string; purpose?: string; role?: string }[] = [];
   batchesAsked: (string | undefined)[] = [];
   constructor(ctx: Context) {
     super(ctx, "llm");
@@ -24,11 +24,12 @@ class FakeLlm extends Service {
     this.batchesAsked.push(role);
     return this.batches;
   }
-  async completeJson(_schema: unknown, request: { key?: string; user: string; delivery?: string; role?: string }) {
+  async completeJson(_schema: unknown, request: { key?: string; user: string; delivery?: string; purpose?: string; role?: string }) {
     this.asked.push(request);
-    if (this.failing) throw new Error("the model fell over");
-    if (this.held) throw new BatchPending(request.key!);
-    return { markdown: "# Release notes\n" };
+    const step = request.key!.endsWith(":proof") ? "proof" : "write";
+    if (this.failing[step]) throw new Error("the model fell over");
+    if (this.held[step]) throw new BatchPending(request.key!);
+    return step === "write" ? { markdown: "# Release notes\n" } : { markdown: "# Release notes, checked\n", notes: ["Fixed a typo", "Could not verify PR #2"] };
   }
 }
 
@@ -85,10 +86,11 @@ async function boot() {
     return { fileId, versionId };
   };
   const jobs = () => f.ctx.db.hub.prepare("SELECT key, stage, round, error FROM plugin_batch_draft_jobs ORDER BY round").all() as { key: string; stage: string; round: number; error: string | null }[];
-  const queue = (id: string, ref: { fileId: string; versionId: string }) =>
-    f.ctx.tools.execute("queue_batch_draft", { id, brief: ref, instructions: "Write the release notes.", outputPath: "notes.md" }, { by: "ai:mcp", projectId: f.project.id }) as Promise<{ queued: boolean; note?: string }>;
+  const queue = (id: string, ref: { fileId: string; versionId: string }, proofread?: boolean) =>
+    f.ctx.tools.execute("queue_batch_draft", { id, brief: ref, instructions: "Write the release notes.", outputPath: "notes.md", ...(proofread === undefined ? {} : { proofread }) }, { by: "ai:mcp", projectId: f.project.id }) as Promise<{ queued: boolean; note?: string }>;
   const land = (key: string) => f.ctx.emit("llm/batchLanded", { key, purpose: "plugin:batch-draft:write", outcome: "succeeded" });
-  return { f, llm, files, alerts, make, brief, jobs, queue, land };
+  const notes = (ticketId: string) => [...files.versions.values()].filter((v) => v.path === `work/${ticketId}/notes.md`).map((v) => v.body);
+  return { f, llm, files, alerts, make, brief, jobs, queue, land, notes };
 }
 
 describe("queue_batch_draft", () => {
@@ -111,11 +113,11 @@ describe("queue_batch_draft", () => {
     await t.f.ctx.fiber.dispose();
   });
 
-  it("queues a job, and its landing files the draft, submits it for review and ends the job", async () => {
+  it("without a proofread, queues a job, and its landing files the draft, submits it for review and ends the job", async () => {
     const t = await boot();
     const ref = await t.brief();
     const ticket = t.make();
-    const out = await t.queue(ticket.key, ref);
+    const out = await t.queue(ticket.key, ref, false);
     expect(out).toEqual({ queued: true, note: expect.stringContaining("End your session now") });
     const key = `batch-draft:${t.f.project.id}:${ticket.id}:1`;
     expect(t.jobs()).toEqual([{ key, stage: "writing", round: 1, error: null }]);
@@ -123,11 +125,11 @@ describe("queue_batch_draft", () => {
     expect(t.llm.asked[0]).toMatchObject({ key: `${key}:write`, delivery: "batch", role: "draft", user: expect.stringContaining("Write the release notes.\n\nBRIEF\nFacts: shipped X") });
     expect(t.f.ctx.batchDraft.pending(t.f.project.id, ticket.id)).toBe(true);
 
-    t.llm.held = false;
+    t.llm.held.write = false;
     t.land(`${key}:write`);
     await vi.waitFor(() => expect(t.jobs()[0]!.stage).toBe("delivered"));
     expect(t.llm.asked.map((a) => a.key)).toEqual([`${key}:write`, `${key}:write`]);
-    expect([...t.files.versions.values()].find((v) => v.path === `work/${ticket.id}/notes.md`)?.body).toBe("# Release notes\n");
+    expect(t.notes(ticket.id)).toEqual(["# Release notes\n"]);
     const item = t.f.items.get(t.f.project.id, ticket.id)!;
     expect(item.status).toBe("verifying");
     expect(item.evidence.resources).toMatchObject([{ name: "notes.md", role: "output", createdBy: "ai:batch-draft" }]);
@@ -136,8 +138,8 @@ describe("queue_batch_draft", () => {
 
     // a second round, after changes are requested, goes out under its own key
     t.f.items.reviewDelivery(t.f.project.id, ticket.id, { submissionId: item.evidence.submissions.at(-1)!.id, decision: "changes-requested", comment: "Shorter" }, item.version);
-    t.llm.held = true;
-    await t.queue(ticket.key, ref);
+    t.llm.held.write = true;
+    await t.queue(ticket.key, ref, false);
     expect(t.llm.asked.at(-1)!.key).toBe(`batch-draft:${t.f.project.id}:${ticket.id}:2:write`);
     expect(t.jobs().map((j) => j.stage)).toEqual(["delivered", "writing"]);
     await t.f.ctx.fiber.dispose();
@@ -147,11 +149,61 @@ describe("queue_batch_draft", () => {
     const t = await boot();
     const ticket = t.make();
     await t.queue(ticket.id, await t.brief());
-    t.llm.failing = true;
+    t.llm.failing.write = true;
     t.land(`batch-draft:${t.f.project.id}:${ticket.id}:1:write`);
     await vi.waitFor(() => expect(t.jobs()[0]).toMatchObject({ stage: "failed", error: "the model fell over" }));
     expect(t.alerts.notices).toEqual([{ title: `Batch draft for ${ticket.key} failed`, body: "the model fell over" }]);
     expect(t.f.ctx.batchDraft.pending(t.f.project.id, ticket.id)).toBe(false);
+    await t.f.ctx.fiber.dispose();
+  });
+
+  it("by default files the landed draft without delivering, proofreads it in a second batch, and delivers the corrected version with its notes", async () => {
+    const t = await boot();
+    const ticket = t.make();
+    await t.queue(ticket.key, await t.brief());
+    const key = `batch-draft:${t.f.project.id}:${ticket.id}:1`;
+
+    t.llm.held.write = false;
+    t.land(`${key}:write`);
+    await vi.waitFor(() => expect(t.jobs()[0]!.stage).toBe("proofreading"));
+    expect(t.notes(ticket.id)).toEqual(["# Release notes\n"]);
+    expect(t.llm.asked.at(-1)).toMatchObject({ key: `${key}:proof`, delivery: "batch", role: "draft", purpose: "plugin:batch-draft:proofread", user: "BRIEF\nFacts: shipped X (PR #1). Tone: plain.\n\nDRAFT\n# Release notes\n" });
+    let item = t.f.items.get(t.f.project.id, ticket.id)!;
+    expect(item.evidence.submissions).toEqual([]);
+    expect(t.f.ctx.batchDraft.pending(t.f.project.id, ticket.id)).toBe(true);
+
+    t.llm.held.proof = false;
+    t.land(`${key}:proof`);
+    await vi.waitFor(() => expect(t.jobs()[0]!.stage).toBe("delivered"));
+    expect(t.llm.asked.at(-1)!.key).toBe(`${key}:proof`);
+    expect(t.notes(ticket.id)).toEqual(["# Release notes\n", "# Release notes, checked\n"]);
+    item = t.f.items.get(t.f.project.id, ticket.id)!;
+    expect(item.evidence.resources).toHaveLength(1);
+    expect(item.evidence.submissions.at(-1)).toMatchObject({
+      report: "Written from the brief brief.md and proofread against it, both through the Batch API (half price). Changes and unverified claims:\n- Fixed a typo\n- Could not verify PR #2",
+      artifactIds: [item.evidence.resources[0]!.id]
+    });
+    expect(t.f.ctx.batchDraft.pending(t.f.project.id, ticket.id)).toBe(false);
+    await t.f.ctx.fiber.dispose();
+  });
+
+  it("a proofread that fails delivers the unproofread draft with a note saying so", async () => {
+    const t = await boot();
+    const ticket = t.make();
+    await t.queue(ticket.key, await t.brief());
+    const key = `batch-draft:${t.f.project.id}:${ticket.id}:1`;
+    t.llm.held.write = false;
+    t.land(`${key}:write`);
+    await vi.waitFor(() => expect(t.jobs()[0]!.stage).toBe("proofreading"));
+
+    t.llm.failing.proof = true;
+    t.land(`${key}:proof`);
+    await vi.waitFor(() => expect(t.jobs()[0]).toMatchObject({ stage: "delivered", error: null }));
+    expect(t.notes(ticket.id).at(-1)).toBe("# Release notes\n");
+    expect(t.f.items.get(t.f.project.id, ticket.id)!.evidence.submissions.at(-1)!.report).toBe(
+      "Written from the brief brief.md through the Batch API (half price). Review it as any delivery. The proofread did not complete; this is the unproofread draft."
+    );
+    expect(t.alerts.notices).toEqual([]);
     await t.f.ctx.fiber.dispose();
   });
 
