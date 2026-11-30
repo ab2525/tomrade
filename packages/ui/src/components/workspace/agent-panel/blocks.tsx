@@ -7,7 +7,7 @@ import { modelErrorKind } from "@tomradex/domain/model-errors";
 import { Icon } from "~/components/icons";
 import { Hint } from "~/components/ui/hint";
 import { Menu, MenuActionItem, MenuHead } from "~/components/ui/menu";
-import { PRIORITY_LABEL, WORK_TYPE_KEY } from "~/lib/domain";
+import { clockLabel, PRIORITY_LABEL, WORK_TYPE_KEY } from "~/lib/domain";
 import { useI18n, type MessageKey } from "~/lib/i18n";
 import { traceState } from "~/lib/steps";
 import type { RunProgress } from "~/lib/agent";
@@ -480,6 +480,46 @@ export function MergeBlock({ card, projectId, threadId, onOpenIssue }: { card: M
         </div>
       )}
       {(merge.error || resolve.error) && <p className="tool-row meta-txt dense">{String(((merge.error ?? resolve.error) as Error).message ?? merge.error ?? resolve.error)}</p>}
+    </div>
+  );
+}
+
+export interface WakeupCard {
+  id: string;
+  trigger: string;
+  note: string;
+  state: "pending" | "fired" | "expired" | "cancelled" | "failed";
+  dueAt: number | null;
+  expiresAt: number;
+  outcome: string | null;
+}
+
+/** A wake-up the agent asked for: what it waits for, its state as it changes, and the person's way to cancel it. */
+export function WakeupBlock({ card, projectId }: { card: WakeupCard; projectId: string }) {
+  const { t } = useI18n();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const pending = card.state === "pending";
+  const cancel = () => {
+    setBusy(true);
+    setError(null);
+    invoke("schedules.cancelWakeup", projectId, card.id).catch((e: unknown) => setError(String((e as Error).message ?? e))).finally(() => setBusy(false));
+  };
+  return (
+    <div className="tool-card" data-testid="wakeup-card" data-state={card.state}>
+      <div className="tool-head">
+        <Icon name="i-alarm" size={12} /> {card.trigger} <span className="tag">{t(`agentPanel.wakeup${card.state[0]!.toUpperCase()}${card.state.slice(1)}` as MessageKey)}</span>
+      </div>
+      <p className="tool-row">{card.note}</p>
+      {pending && <p className="tool-row meta-txt dense num">{card.dueAt ? t("agentPanel.wakeupDue", { time: clockLabel(card.dueAt) }) : t("agentPanel.wakeupGivesUp", { time: clockLabel(card.expiresAt) })}</p>}
+      {!pending && card.outcome && <p className="tool-row meta-txt dense">{card.outcome}</p>}
+      <p className="tool-row meta-txt dense">{t("agentPanel.wakeupOpenOnly")}</p>
+      {pending && (
+        <div className="tool-row">
+          <button type="button" className="btn btn-xs" disabled={busy} data-testid="wakeup-cancel" onClick={cancel}>{t("agentPanel.wakeupCancel")}</button>
+        </div>
+      )}
+      {error && <p className="tool-row meta-txt dense">{error}</p>}
     </div>
   );
 }
