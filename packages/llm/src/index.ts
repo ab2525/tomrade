@@ -789,7 +789,12 @@ export class Llm extends Service implements LlmService {
   }
 
   private askProfile<T>(profile: ModelProfile, schema: z.ZodType<T>, request: CompletionRequest): Promise<T> {
-    return this.tallied(`profile:${profile.id}`, profile.title || profile.model, request, (spent) => completeJson(this.adapterOf(profile), schema, request, workerLabel(profile), spent));
+    return this.tallied(`profile:${profile.id}`, profile.title || profile.model, request, (spent) => completeJson(this.standardOf(profile, request), schema, request, workerLabel(profile), spent));
+  }
+
+  /** A draft call's own profile; a worker call goes through for("worker") as it always did. */
+  private standardOf(profile: ModelProfile, request: CompletionRequest): ChatModel {
+    return request.role === "draft" && this.draftProfile() ? this.adapterOf(profile) : this.for("worker");
   }
 
   /** The profile `roles.draft` names; undefined when it is "" or that profile is gone. */
@@ -803,7 +808,7 @@ export class Llm extends Service implements LlmService {
     const source = `profile:${profile.id}`;
     const title = profile.title || profile.model;
     const round = batchRound(model, { key: request.key!, purpose: request.purpose ?? null, source, title }, request.timeoutMs);
-    const standard = this.adapterOf(profile);
+    const standard = this.standardOf(profile, request);
     let repaired = false;
     const repairModel: ChatModel = { capabilities: standard.capabilities, chat: (r, s) => ((repaired = true), standard.chat(r, s)) };
     // the landing deadline lives in the batch round; the repair round is a standard call of its own
