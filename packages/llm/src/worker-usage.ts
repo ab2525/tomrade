@@ -10,6 +10,9 @@ export interface WorkerSpend {
   outputTokens: number;
 }
 
+/** Which API answered a worker call: the Messages API, or the Message Batches API at half price. */
+export type WorkerDelivery = "standard" | "batch";
+
 /** One worker call in numbers. The prompt and the answer are never kept. */
 export interface WorkerCall extends WorkerSpend {
   at: number;
@@ -19,6 +22,7 @@ export interface WorkerCall extends WorkerSpend {
   title: string;
   purpose: string | null;
   ok: boolean;
+  delivery: WorkerDelivery;
   /** How long the call took; absent for calls recorded before Tomrade timed them. */
   durationMs?: number | null;
 }
@@ -49,6 +53,9 @@ export interface WorkerPurposeUsage extends WorkerUsageTotals {
   purpose: string | null;
 }
 
+/** Worker calls by the API that answered them, across every source. */
+export type WorkerDeliveryUsage = WorkerUsageTotals & { delivery: WorkerDelivery };
+
 /** One local day of worker calls, always present in a range even when nothing ran. */
 export interface WorkerUsageDay extends WorkerUsageTotals {
   at: number;
@@ -61,6 +68,7 @@ export interface WorkerUsageReport {
   days: WorkerUsageDay[];
   sources: WorkerUsage[];
   purposes: WorkerPurposeUsage[];
+  deliveries: WorkerDeliveryUsage[];
   totals: WorkerUsageTotals;
 }
 
@@ -82,6 +90,7 @@ export const emptyWorkerUsageSummary = (now = Date.now(), days = 7): WorkerUsage
     days: [],
     sources: [],
     purposes: [],
+    deliveries: [],
     totals: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, calls: 0, failed: 0, cacheHitRate: null, duration: null }
   }
 });
@@ -98,7 +107,9 @@ export const WORKER_CALLS_MIGRATIONS = [
     // Version 2 belongs to the refused-media table in the same "llm" namespace.
     version: 3,
     up: `ALTER TABLE ${TABLE} ADD COLUMN duration_ms INTEGER`
-  }
+  },
+  // Version 5 is kept for the batch table.
+  { version: 4, up: `ALTER TABLE ${TABLE} ADD COLUMN delivery TEXT NOT NULL DEFAULT 'standard'` }
 ];
 export const WORKER_CALLS_TABLES = { [TABLE]: { export: false as const } };
 
@@ -112,6 +123,7 @@ interface Row {
   outputTokens: number;
   ok: number;
   durationMs: number | null;
+  delivery: WorkerDelivery | null;
 }
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -162,7 +174,8 @@ const add = (into: Bucket, row: Row): void => {
   into.outputTokens += row.outputTokens;
   into.calls += 1;
   into.failed += row.ok ? 0 : 1;
-  if (row.durationMs !== null && row.durationMs >= 0) into.durations.push(row.durationMs);
+  // A batch call's duration is time in the queue, not the model's.
+  if (row.delivery !== "batch" && row.durationMs !== null && row.durationMs >= 0) into.durations.push(row.durationMs);
 };
 
 const totalsOf = (b: Bucket): WorkerUsageTotals => {
@@ -180,9 +193,10 @@ const totalsOf = (b: Bucket): WorkerUsageTotals => {
 };
 
 /** One window's sources and purposes, from the rows that fall inside it. */
-function aggregate(rows: Row[], from: number, to: number): { sources: WorkerUsage[]; purposes: WorkerPurposeUsage[]; totals: WorkerUsageTotals } {
+function aggregate(rows: Row[], from: number, to: number): { sources: WorkerUsage[]; purposes: WorkerPurposeUsage[]; deliveries: WorkerDeliveryUsage[]; totals: WorkerUsageTotals } {
   const sources = new Map<string, { bucket: Bucket; source: string; purpose: string | null; title: string; lastAt: number }>();
   const purposes = new Map<string | null, Bucket>();
+  const deliveries = new Map<WorkerDelivery, Bucket>();
   const totals = bucket();
   for (const row of rows) {
     if (row.at < from || row.at > to) continue;
@@ -205,6 +219,13 @@ function aggregate(rows: Row[], from: number, to: number): { sources: WorkerUsag
       purposes.set(row.purpose, purpose);
     }
     add(purpose, row);
+    const kind = row.delivery ?? "standard";
+    let delivery = deliveries.get(kind);
+    if (!delivery) {
+      delivery = bucket();
+      deliveries.set(kind, delivery);
+    }
+    add(delivery, row);
   }
   return {
     sources: [...sources.values()]
@@ -213,6 +234,7 @@ function aggregate(rows: Row[], from: number, to: number): { sources: WorkerUsag
     purposes: [...purposes.entries()]
       .map(([purpose, b]) => ({ purpose, ...totalsOf(b) }))
       .sort((a, b) => b.calls - a.calls || b.inputTokens - a.inputTokens),
+    deliveries: [...deliveries.entries()].map(([delivery, b]) => ({ delivery, ...totalsOf(b) })).sort((a, b) => b.calls - a.calls),
     totals: totalsOf(totals)
   };
 }
@@ -222,8 +244,8 @@ export class WorkerCallLog {
 
   record(call: WorkerCall): void {
     this.db
-      .prepare(`INSERT INTO ${TABLE} (at, source, title, purpose, input_tokens, cache_read_tokens, output_tokens, ok, duration_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(call.at, call.source, call.title, call.purpose, call.inputTokens, call.cacheReadTokens, call.outputTokens, call.ok ? 1 : 0, call.durationMs ?? null);
+      .prepare(`INSERT INTO ${TABLE} (at, source, title, purpose, input_tokens, cache_read_tokens, output_tokens, ok, duration_ms, delivery) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(call.at, call.source, call.title, call.purpose, call.inputTokens, call.cacheReadTokens, call.outputTokens, call.ok ? 1 : 0, call.durationMs ?? null, call.delivery);
   }
 
   /** Today, the last seven days and the requested range, by source and purpose, most input first. */
@@ -234,7 +256,7 @@ export class WorkerCallLog {
     const from = shiftDays(today, -(dayCount - 1));
     const since = Math.min(weekFrom, from);
     const rows = this.db
-      .prepare(`SELECT at, source, title, purpose, input_tokens AS inputTokens, cache_read_tokens AS cacheReadTokens, output_tokens AS outputTokens, ok, duration_ms AS durationMs FROM ${TABLE} WHERE at >= ? ORDER BY at`)
+      .prepare(`SELECT at, source, title, purpose, input_tokens AS inputTokens, cache_read_tokens AS cacheReadTokens, output_tokens AS outputTokens, ok, duration_ms AS durationMs, delivery FROM ${TABLE} WHERE at >= ? ORDER BY at`)
       .all(since) as Row[];
     const range = aggregate(rows, from, now);
     const days_ = localDays(from, dayCount).map((at) => {
@@ -245,7 +267,7 @@ export class WorkerCallLog {
     return {
       today: aggregate(rows, today, now).sources,
       week: aggregate(rows, weekFrom, now).sources,
-      range: { from, to: now, days: days_, sources: range.sources, purposes: range.purposes, totals: range.totals }
+      range: { from, to: now, days: days_, sources: range.sources, purposes: range.purposes, deliveries: range.deliveries, totals: range.totals }
     };
   }
 }

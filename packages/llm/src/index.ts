@@ -36,7 +36,7 @@ export { OpenAiCompatible, type OpenAiConfig } from "./openai.js";
 export { AnthropicModel, type AnthropicConfig } from "./anthropic.js";
 export type { ModelCapabilities } from "./capabilities.js";
 export { withPromptTools } from "./prompt-tools.js";
-export type { WorkerDuration, WorkerPurpose, WorkerPurposeUsage, WorkerSpend, WorkerUsage, WorkerUsageDay, WorkerUsageReport, WorkerUsageSummary, WorkerUsageTotals } from "./worker-usage.js";
+export type { WorkerDelivery, WorkerDeliveryUsage, WorkerDuration, WorkerPurpose, WorkerPurposeUsage, WorkerSpend, WorkerUsage, WorkerUsageDay, WorkerUsageReport, WorkerUsageSummary, WorkerUsageTotals } from "./worker-usage.js";
 
 export interface CompletionRequest {
   system: string;
@@ -745,7 +745,7 @@ export class Llm extends Service implements LlmService {
       return out;
     } finally {
       try {
-        this.calls?.record({ at, source, title, purpose: request.purpose ?? null, ...spent, ok, durationMs: Date.now() - at });
+        this.calls?.record({ at, source, title, purpose: request.purpose ?? null, ...spent, ok, delivery: "standard", durationMs: Date.now() - at });
       } catch (err) {
         this.ctx.logger.warn(`worker usage not recorded: ${errorMessage(err)}`);
       }

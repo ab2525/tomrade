@@ -2,7 +2,7 @@ import { useState, type CSSProperties } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import type { EngineUsage, TicketUsage, UsageDay, UsageTotals } from "@tomradex/agent";
-import type { WorkerPurposeUsage, WorkerUsage, WorkerUsageDay, WorkerUsageTotals } from "@tomradex/llm";
+import type { WorkerDeliveryUsage, WorkerPurposeUsage, WorkerUsage, WorkerUsageDay, WorkerUsageTotals } from "@tomradex/llm";
 import { Eyebrow, SectionHead } from "~/components/ui/atoms";
 import { invoke } from "~/lib/api";
 import { usd } from "~/lib/domain";
@@ -421,6 +421,40 @@ function WorkerTable({ rows }: { rows: WorkerUsage[] }) {
   );
 }
 
+function WorkerDeliveries({ rows }: { rows: WorkerDeliveryUsage[] }) {
+  const { t } = useI18n();
+  return (
+    <div className="usage-table-wrap">
+      <table className="usage-table usage-table-wide">
+        <thead>
+          <tr>
+            <th>{t("usage.byDelivery")}</th>
+            <th className="num">{t("usage.calls")}</th>
+            <th className="num">{t("usage.failed")}</th>
+            <th className="num">{t("usage.input")}</th>
+            <th className="num">{t("usage.cacheRead")}</th>
+            <th className="num">{t("usage.output")}</th>
+            <th className="num">{t("usage.cacheHit")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.delivery} data-delivery={r.delivery}>
+              <td>{t(r.delivery === "batch" ? "usage.deliveryBatch" : "usage.deliveryStandard")}</td>
+              <td className="num">{number(r.calls)}</td>
+              <td className="num">{number(r.failed)}</td>
+              <td className="num">{number(r.inputTokens)}</td>
+              <td className="num">{number(r.cacheReadTokens)}</td>
+              <td className="num">{number(r.outputTokens)}</td>
+              <td className="num">{percent(r.cacheHitRate)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 function WorkerTotals({ totals }: { totals: WorkerUsageTotals }) {
   const { t, locale } = useI18n();
   const failureRate = totals.calls ? totals.failed / totals.calls : null;
@@ -456,6 +490,12 @@ function WorkerSection({ days }: { days: number }) {
               <summary>{t("usage.workerTable")}</summary>
               <WorkerTable rows={range.sources} />
             </details>
+            {(range.deliveries.length > 1 || range.deliveries.some((d) => d.delivery === "batch")) && (
+              <details className="usage-more" open>
+                <summary>{t("usage.byDelivery")}</summary>
+                <WorkerDeliveries rows={range.deliveries} />
+              </details>
+            )}
           </>
         ))}
       </div>
