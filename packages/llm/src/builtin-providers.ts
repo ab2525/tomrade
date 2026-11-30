@@ -1,4 +1,4 @@
-import { AnthropicModel } from "./anthropic.js";
+import { AnthropicBatchApi, AnthropicModel, FIRST_PARTY } from "./anthropic.js";
 import { detectCapabilities, type ModelCapabilities } from "./capabilities.js";
 import { bareModel, GEMINI_BASE, GeminiModel } from "./gemini.js";
 import { ImagesModel } from "./images.js";
@@ -144,7 +144,9 @@ export const ANTHROPIC: ModelProviderSpec = {
   usable: (listed) => usableModels("anthropic", listed),
   defaultInput: ["image", "pdf"],
   capabilities: (model, listed) => detectCapabilities("anthropic", model, listed),
-  build: (p) => new AnthropicModel({ apiKey: p.apiKey, model: p.model, baseURL: p.baseURL, inputModalities: p.inputModalities })
+  build: (p) => new AnthropicModel({ apiKey: p.apiKey, model: p.model, baseURL: p.baseURL, inputModalities: p.inputModalities }),
+  // a proxy may not have the batch endpoint
+  batch: (p) => (!p.baseURL || FIRST_PARTY.test(p.baseURL) ? new AnthropicBatchApi({ apiKey: p.apiKey, model: p.model, baseURL: p.baseURL, inputModalities: p.inputModalities }) : undefined)
 };
 
 /** GPT Image and compatible Images APIs. */

@@ -1,5 +1,5 @@
 import type { ModelCapabilities } from "./capabilities.js";
-import type { ChatModel, InputModality, OutputModality } from "./model.js";
+import type { ChatEvent, ChatModel, ChatRequest, InputModality, OutputModality } from "./model.js";
 import type { ProviderPreset } from "./providers.js";
 
 /** What a profile names its provider and endpoint with; the rest of the profile is the provider's to read. */
@@ -60,6 +60,17 @@ export interface ModelProviderSpec {
   /** A profile saved for another provider that this one now serves, rewritten for it; read once at start-up. */
   claims?(profile: ProviderProfile): ProviderProfile | undefined;
   build(profile: ProviderProfile): ChatModel;
+  /** The provider's batch API for this profile, when it has one: requests answered later, at a lower price. */
+  batch?(profile: ProviderProfile): BatchApi | undefined;
+}
+
+export type BatchOutcome = "succeeded" | "errored" | "expired" | "canceled";
+
+/** Requests sent together and answered within a day; each result comes back as the events its chat would have streamed. */
+export interface BatchApi {
+  submit(entries: { customId: string; request: ChatRequest }[]): Promise<string>;
+  status(batchId: string): Promise<"in_progress" | "canceling" | "ended">;
+  results(batchId: string): AsyncIterable<{ customId: string; outcome: BatchOutcome; events: ChatEvent[]; error?: string }>;
 }
 
 export interface ProviderSignIn {
@@ -79,4 +90,6 @@ export interface ModelProviderView {
   wire?: ModelWire;
   /** The sign-in button's words, when it has one. */
   signIn?: string;
+  /** Whether its profiles can send requests in a batch. */
+  batch: boolean;
 }

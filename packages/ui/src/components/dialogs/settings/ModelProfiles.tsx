@@ -19,7 +19,7 @@ const PROVIDER_TITLES: Record<string, MessageKey> = {
   "openai-images": "agentPanel.imageApi"
 };
 // A profile whose provider is not installed still opens, as a plain compatible endpoint.
-const UNKNOWN_PROVIDER: Omit<ModelProviderView, "id" | "title"> = { keyRequired: false, baseURL: { default: "", editable: true }, chat: true, defaultInput: [] };
+const UNKNOWN_PROVIDER: Omit<ModelProviderView, "id" | "title"> = { keyRequired: false, baseURL: { default: "", editable: true }, chat: true, defaultInput: [], batch: false };
 export const providerOf = (kinds: ModelProviderView[] | undefined, id: string): ModelProviderView => kinds?.find((k) => k.id === id) ?? { id, title: id, ...UNKNOWN_PROVIDER };
 
 export const CUSTOM_PICK = "__custom__";

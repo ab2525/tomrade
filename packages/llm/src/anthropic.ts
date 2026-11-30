@@ -3,6 +3,7 @@ import { inputMimes, type InputModality, type ChatEvent, type ChatModel, type Ch
 import { LlmError, MediaRefused, NativeSearchRefused, mediaRefusal } from "./errors.js";
 import { fetchFailure, pause } from "./openai.js";
 import { errorMessage } from "@tomradex/contracts";
+import type { BatchApi, BatchOutcome } from "./provider.js";
 
 export interface AnthropicConfig {
   apiKey: string;
@@ -43,17 +44,17 @@ function toMessages(request: ChatRequest): { role: "user" | "assistant"; content
 }
 
 /** The last message's last block carries a cache breakpoint: everything before it is the prefix the next request reuses. */
-function markedLast(messages: unknown[]): unknown[] {
+function markedLast(messages: unknown[], marker: CacheMarker): unknown[] {
   const last = messages[messages.length - 1] as { role: string; content: unknown } | undefined;
   if (!last || !Array.isArray(last.content) || last.content.length === 0) return messages;
   const content = [...(last.content as Record<string, unknown>[])];
   const block = content[content.length - 1]!;
   if (block.type !== "text" && block.type !== "tool_result" && block.type !== "tool_use" && block.type !== "image" && block.type !== "document") return messages;
-  content[content.length - 1] = { ...block, cache_control: { type: "ephemeral" } };
+  content[content.length - 1] = { ...block, cache_control: marker };
   return [...messages.slice(0, -1), { ...last, content }];
 }
 
-const FIRST_PARTY = /^https?:\/\/api\.anthropic\.com(\/|$)/i;
+export const FIRST_PARTY = /^https?:\/\/api\.anthropic\.com(\/|$)/i;
 /** Dynamic filtering needs Opus or Sonnet 4.6 or later; other models get the basic search. */
 const FILTERING = /^claude-(opus|sonnet)-(4-[6-9]|[5-9])/;
 const searchTool = (model: string) => ({ type: FILTERING.test(model) ? "web_search_20260209" : "web_search_20250305", name: "web_search" });
@@ -66,6 +67,44 @@ const TRANSIENT = new Set([408, 409, 429, 500, 502, 503, 504, 529]);
 const stopOf = (reason: string | null | undefined): StopReason =>
   reason === "tool_use" ? "tool_use" : reason === "max_tokens" ? "max_tokens" : reason === "refusal" ? "refusal" : "end";
 
+type CacheMarker = { type: "ephemeral"; ttl?: "1h" };
+
+const mediaOf = (config: AnthropicConfig) =>
+  inputMimes(config.inputModalities ?? ["image", "pdf"]).filter(mime => mime.startsWith("image/") || mime === "application/pdf");
+const searchesNatively = (config: AnthropicConfig) => config.webSearch ?? (!config.baseURL || FIRST_PARTY.test(config.baseURL));
+
+function refuseMedia(config: AnthropicConfig, request: ChatRequest): void {
+  const accepted = mediaOf(config);
+  for (const message of request.messages) for (const block of message.content) {
+    if (block.type === "media" && !accepted.includes(block.media.mime)) throw new LlmError(`This model profile does not accept ${block.media.mime}`);
+  }
+}
+
+/** One Messages request, without `stream`: the streaming chat and a batch entry send the same body. */
+function paramsOf(config: AnthropicConfig, request: ChatRequest, messages: unknown[], opts: { ttl?: "1h" } = {}): Anthropic.MessageCreateParamsNonStreaming {
+  const marker: CacheMarker = opts.ttl ? { type: "ephemeral", ttl: opts.ttl } : { type: "ephemeral" };
+  const choice = request.toolChoice;
+  const search = !!request.webSearch && searchesNatively(config);
+  const tools: unknown[] = [
+    ...(request.tools ?? []).map((t) => ({ name: t.name, description: t.description, input_schema: t.inputSchema })),
+    ...(search ? [searchTool(config.model)] : [])
+  ];
+  return {
+    model: config.model,
+    max_tokens: request.maxTokens ?? 16000,
+    // The cached prefix is the stable system text; what changes between turns follows it uncached,
+    // and the last message is marked too, so the conversation so far is read from the cache next turn.
+    system: [{ type: "text", text: request.system, cache_control: marker }, ...(request.systemTail ? [{ type: "text" as const, text: request.systemTail }] : [])],
+    messages: markedLast(messages, marker) as Anthropic.MessageParam[],
+    ...(tools.length
+      ? {
+          tools: tools as Anthropic.ToolUnion[],
+          ...(choice ? { tool_choice: typeof choice === "string" ? { type: choice } : { type: "tool" as const, name: choice.name } } : {})
+        }
+      : {})
+  };
+}
+
 /** Claude over the Messages API. No sampling params — current models refuse them; effort/thinking stay at their defaults. */
 export class AnthropicModel implements ChatModel {
   get capabilities() {
@@ -73,8 +112,8 @@ export class AnthropicModel implements ChatModel {
       tools: true,
       streaming: true,
       json: false,
-      mediaInput: inputMimes(this.config.inputModalities ?? ["image", "pdf"]).filter(mime => mime.startsWith("image/") || mime === "application/pdf"),
-      nativeWebSearch: this.config.webSearch ?? (!this.config.baseURL || FIRST_PARTY.test(this.config.baseURL))
+      mediaInput: mediaOf(this.config),
+      nativeWebSearch: searchesNatively(this.config)
     };
   }
 
@@ -86,33 +125,9 @@ export class AnthropicModel implements ChatModel {
   }
 
   async *chat(request: ChatRequest, signal?: AbortSignal): AsyncIterable<ChatEvent> {
-    for (const message of request.messages) for (const block of message.content) {
-      if (block.type === "media" && !this.capabilities.mediaInput.includes(block.media.mime)) throw new LlmError(`This model profile does not accept ${block.media.mime}`);
-    }
-    const choice = request.toolChoice;
+    refuseMedia(this.config, request);
     const search = !!request.webSearch && this.capabilities.nativeWebSearch;
-    const tools: unknown[] = [
-      ...(request.tools ?? []).map((t) => ({ name: t.name, description: t.description, input_schema: t.inputSchema })),
-      ...(search ? [searchTool(this.config.model)] : [])
-    ];
-    const send = (messages: unknown[]) => this.client.messages.create(
-      {
-        model: this.config.model,
-        max_tokens: request.maxTokens ?? 16000,
-        stream: true,
-        // The cached prefix is the stable system text; what changes between turns follows it uncached,
-        // and the last message is marked too, so the conversation so far is read from the cache next turn.
-        system: [{ type: "text", text: request.system, cache_control: { type: "ephemeral" } }, ...(request.systemTail ? [{ type: "text" as const, text: request.systemTail }] : [])],
-        messages: markedLast(messages) as Anthropic.MessageParam[],
-        ...(tools.length
-          ? {
-              tools: tools as Anthropic.ToolUnion[],
-              ...(choice ? { tool_choice: typeof choice === "string" ? { type: choice } : { type: "tool", name: choice.name } } : {})
-            }
-          : {})
-      },
-      { signal }
-    );
+    const send = (messages: unknown[]) => this.client.messages.create({ ...paramsOf(this.config, request, messages), stream: true }, { signal });
 
     let messages: unknown[] = toMessages(request);
     // What Claude wrote across every pause, as Anthropic wrote it; thinking left out, as before.
@@ -193,5 +208,59 @@ export class AnthropicModel implements ChatModel {
     if (sources.size) yield { type: "text", delta: "\n\n" + [...sources].map(([url, title]) => `- [${title.replace(/[[\]]/g, "")}](${url})`).join("\n") };
     if (written.some((b) => b.type === "server_tool_use")) yield { type: "native", provider: PROVIDER, data: written };
     yield { type: "stop", reason: stop };
+  }
+}
+
+/** The events the streaming chat yields for the same finished reply; thinking left out. */
+function eventsOf(message: Anthropic.Message): ChatEvent[] {
+  const { input_tokens, cache_read_input_tokens: read, cache_creation_input_tokens: write, output_tokens } = message.usage;
+  const blocks = message.content.filter((b) => b.type !== "thinking" && b.type !== "redacted_thinking");
+  const events: ChatEvent[] = [{
+    type: "usage",
+    inputTokens: input_tokens + (read ?? 0) + (write ?? 0),
+    ...(read != null ? { cacheReadTokens: read } : {}),
+    ...(write != null ? { cacheWriteTokens: write } : {})
+  }];
+  for (const b of blocks) {
+    if (b.type === "text") events.push({ type: "text", delta: b.text });
+    else if (b.type === "tool_use") events.push({ type: "tool_call", id: b.id, name: b.name, args: b.input ?? {} });
+  }
+  events.push({ type: "usage", outputTokens: output_tokens });
+  if (blocks.some((b) => b.type === "server_tool_use")) events.push({ type: "native", provider: PROVIDER, data: blocks });
+  events.push({ type: "stop", reason: stopOf(message.stop_reason) });
+  return events;
+}
+
+/** Claude over the Message Batches API: the chat's request without streaming, cached for an hour, since a batch can take that long. */
+export class AnthropicBatchApi implements BatchApi {
+  private readonly client: Anthropic;
+
+  constructor(private readonly config: AnthropicConfig) {
+    // Nobody watches a batch call, so the SDK may retry it on its own.
+    this.client = new Anthropic({ apiKey: config.apiKey, maxRetries: 2, ...(config.baseURL ? { baseURL: config.baseURL } : {}) });
+  }
+
+  async submit(entries: { customId: string; request: ChatRequest }[]): Promise<string> {
+    for (const { request } of entries) {
+      if (request.webSearch) throw new LlmError("Web search cannot run in a batch");
+      refuseMedia(this.config, request);
+    }
+    const batch = await this.client.messages.batches.create({
+      requests: entries.map((e) => ({ custom_id: e.customId, params: paramsOf(this.config, e.request, toMessages(e.request), { ttl: "1h" }) }))
+    });
+    return batch.id;
+  }
+
+  async status(batchId: string): Promise<"in_progress" | "canceling" | "ended"> {
+    return (await this.client.messages.batches.retrieve(batchId)).processing_status;
+  }
+
+  async *results(batchId: string): AsyncIterable<{ customId: string; outcome: BatchOutcome; events: ChatEvent[]; error?: string }> {
+    // Results arrive in any order; custom_id is what ties each to its request.
+    for await (const { custom_id: customId, result } of await this.client.messages.batches.results(batchId)) {
+      if (result.type === "succeeded") yield { customId, outcome: "succeeded", events: eventsOf(result.message) };
+      else if (result.type === "errored") yield { customId, outcome: "errored", events: [], error: `${result.error.error.type}: ${result.error.error.message}` };
+      else yield { customId, outcome: result.type, events: [] };
+    }
   }
 }
