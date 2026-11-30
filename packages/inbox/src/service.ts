@@ -103,8 +103,11 @@ export interface InboxTriager {
   title: string | (() => string);
   /** Null when it can suggest now; otherwise why not, in the person's language. */
   available?(): string | null | Promise<string | null>;
-  /** `entries` are the project's other untriaged entries, which this one may repeat. */
-  suggest(entry: InboxEntry, scope: { projectId: string; canReply: boolean; entries: InboxEntry[] }): Promise<TriageSuggestion>;
+  /**
+   * `entries` are the project's other untriaged entries, which this one may repeat. `background`: nobody waits, so
+   * it may answer null — pending — and call `inbox.suggest(…, true)` again once its answer is in.
+   */
+  suggest(entry: InboxEntry, scope: { projectId: string; canReply: boolean; entries: InboxEntry[]; background: boolean }): Promise<TriageSuggestion | null>;
 }
 
 export interface InboxTriagerView {
@@ -803,16 +806,17 @@ export class Inbox extends Service {
   }
 
   /** Ask the triager about one untriaged entry now; what it says, or why it could not, is kept on the entry. */
-  suggest(projectId: string, id: string): Promise<InboxEntry> {
-    const key = `${projectId}\n${id}`;
+  suggest(projectId: string, id: string, background = false): Promise<InboxEntry> {
+    // a person asking never joins a background ask, which may come back pending
+    const key = `${projectId}\n${id}\n${background}`;
     const running = this.suggesting.get(key);
     if (running) return running;
-    const run = this.suggestNow(projectId, id).finally(() => this.suggesting.delete(key));
+    const run = this.suggestNow(projectId, id, background).finally(() => this.suggesting.delete(key));
     this.suggesting.set(key, run);
     return run;
   }
 
-  private async suggestNow(projectId: string, id: string): Promise<InboxEntry> {
+  private async suggestNow(projectId: string, id: string, background: boolean): Promise<InboxEntry> {
     const entry = this.open(projectId, id);
     const def = this.triagerDef;
     if (!def) throw new Error(this.words()("noTriager"));
@@ -821,7 +825,8 @@ export class Inbox extends Service {
     const db = this.db(projectId);
     try {
       const entries = this.list(projectId, "new").filter((e) => e.id !== id);
-      const raw = await def.suggest(entry, { projectId, canReply: !!this.sourceMap.get(entry.source)?.reply, entries });
+      const raw = await def.suggest(entry, { projectId, canReply: !!this.sourceMap.get(entry.source)?.reply, entries, background });
+      if (!raw) return entry;
       const suggestion: InboxSuggestion = { ...this.checked(projectId, entry, raw, entries), by: text(def.title), at: Date.now() };
       db.prepare("UPDATE plugin_inbox_entries SET suggestion_json = ?, suggest_error = NULL, updated_at = ? WHERE id = ?").run(JSON.stringify(suggestion), Date.now(), id);
     } catch (error) {
@@ -856,7 +861,7 @@ export class Inbox extends Service {
       for (const id of ids) {
         const entry = this.has(projectId) ? this.get(projectId, id) : null;
         if (!entry || entry.status !== "new" || entry.suggestion) continue;
-        await bestEffort(this.suggest(projectId, id), this.home.logger, `suggesting a triage for ${id}`);
+        await bestEffort(this.suggest(projectId, id, true), this.home.logger, `suggesting a triage for ${id}`);
       }
     });
     const tail: Promise<void> = run.finally(() => {

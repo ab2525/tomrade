@@ -394,6 +394,25 @@ describe("suggestions", () => {
     await expect(t.inbox.suggest(t.p, id)).rejects.toThrow(/reopen/);
   });
 
+  it("leaves a background suggestion that is still pending blank and moves on; asking by hand is never background", async () => {
+    const t = await boot();
+    const asked: [string, boolean][] = [];
+    t.inbox.triager({
+      id: "batch",
+      title: "Batched",
+      suggest: async (entry, scope) => (asked.push([entry.externalId, scope.background]), scope.background ? null : plain())
+    });
+    t.feed.push(report("R-AAAAAA", 1 * DAY), report("R-BBBBBB", 2 * DAY));
+    await t.inbox.setSource(t.p, "app", true);
+    await t.inbox.suggestionsIdle(t.p);
+    const a = entryId("app", "R-AAAAAA");
+    expect(asked.map(([, bg]) => bg)).toEqual([true, true]);
+    expect(t.inbox.get(t.p, a)).toMatchObject({ suggestion: null, suggestError: null });
+
+    expect((await t.inbox.suggest(t.p, a)).suggestion).toMatchObject({ action: "accept", by: "Batched" });
+    expect(asked.at(-1)).toEqual(["R-AAAAAA", false]);
+  });
+
   it("keeps the triage when the reply fails, and says so", async () => {
     const t = await boot({ reply: async () => Promise.reject(new Error("offline")) });
     t.inbox.triager(triager(() => plain()).def);
