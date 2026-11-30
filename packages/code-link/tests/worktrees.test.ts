@@ -468,3 +468,110 @@ it("deletes a removed worktree's branch, here and on the remote, only when nothi
   expect(there()).toContain(noPush.branch);
   expect(ctx.repos.checkout(repo.remote).checkout).toBe(checkout);
 }, 30_000);
+
+// Real git against a remote again: fetches, a push, the squash check.
+it("deletes the branch a finished ticket left with no worktree once main has all of it, however the worktree went — and no other", async () => {
+  const { codeLink, projectId, repo, checkout, keep, finish, items, board } = await machine();
+  keep({ keepDays: 0 });
+  const elsewhere = fs.realpathSync(fs.mkdtempSync(path.join(root, "elsewhere-")));
+  const here = () => git(["branch", "--format=%(refname:short)"], checkout).split("\n");
+  const there = () => git(["ls-remote", "--heads", "origin"], checkout).split("\n").map((line) => line.replace(/^.*refs\/heads\//, ""));
+  /** A ticket worked from a terminal: a worktree outside the Hub, one commit on a branch named for it. */
+  const worked = (title: string) => {
+    const item = items.create({ projectId, boardId: board.id, title, workType: "coding", status: "doing", by: "human" });
+    const branch = `${item.key.toLowerCase()}/work`;
+    const dir = path.join(elsewhere, item.key);
+    git(["worktree", "add", "-q", "-b", branch, dir], checkout);
+    fs.writeFileSync(path.join(dir, `${item.key}.ts`), "export {};\n");
+    git(["add", "-A"], dir);
+    git(["commit", "-q", "-m", `${item.key}: work`], dir);
+    return { item, branch, dir };
+  };
+  const squash = (branch: string) => {
+    git(["merge", "-q", "--squash", branch], checkout);
+    git(["commit", "-q", "-m", `squashed ${branch}`], checkout);
+  };
+  const left = async (branch: string) => (await codeLink.leftBranchesOf(projectId)).find((each) => each.branch === branch);
+  const day = 24 * 60 * 60_000;
+
+  // The remote could not be asked when the worktree went: main there has the squash, and this machine has not heard.
+  const unheard = worked("Squash-merged on the remote, unheard of here");
+  git(["push", "-q", "origin", unheard.branch], checkout);
+  squash(unheard.branch);
+  git(["push", "-q", "origin", "main"], checkout);
+  git(["reset", "-q", "--hard", "HEAD~1"], checkout);
+  git(["update-ref", "refs/remotes/origin/main", "HEAD"], checkout);
+  finish(unheard.item.id);
+  const origin = git(["remote", "get-url", "origin"], checkout);
+  fs.renameSync(origin, `${origin}.away`);
+  expect(await codeLink.removeWorktrees(projectId, [unheard.dir])).toEqual([{ dir: unheard.dir, removed: true, reason: null, branch: "kept", remoteBranch: null }]);
+  expect(await left(unheard.branch)).toMatchObject({ repoId: repo.id, hold: "unmerged", removeAt: null, ticket: { key: unheard.item.key, status: "done" } });
+  // Still unreachable: it is not taken for merged, and it is asked about again on the next pass.
+  await codeLink.sweepWorktrees();
+  expect(here()).toContain(unheard.branch);
+  fs.renameSync(`${origin}.away`, origin);
+  await codeLink.sweepWorktrees();
+  expect(here()).not.toContain(unheard.branch);
+  expect(there()).not.toContain(unheard.branch);
+
+  // Removed with git, not by Tomrade: nothing looked at its branch then.
+  const outside = worked("Its worktree was removed in a terminal");
+  squash(outside.branch);
+  git(["worktree", "remove", outside.dir], checkout);
+  // Not merged when its worktree went, merged later.
+  const late = worked("Merged after its worktree went");
+  // git itself refused to delete it then.
+  const locked = worked("Its branch could not be deleted at the time");
+  squash(locked.branch);
+  const lock = path.join(checkout, ".git", "refs", "heads", `${locked.branch}.lock`);
+  fs.writeFileSync(lock, "");
+  // What must stay, each as merged as the others: an open ticket's, one on no ticket, one a worktree still has checked out, one with a commit main lacks.
+  const open = worked("Still open");
+  squash(open.branch);
+  git(["worktree", "remove", open.dir], checkout);
+  git(["branch", "-q", "scratch", "main"], checkout);
+  const held = worked("Its worktree is still there");
+  squash(held.branch);
+  fs.writeFileSync(path.join(held.dir, "scratch.txt"), "half done\n");
+  const unmerged = worked("Cancelled with its work unmerged");
+  git(["worktree", "remove", unmerged.dir], checkout);
+  for (const each of [outside, late, locked, held]) finish(each.item.id);
+  finish(unmerged.item.id, "cancelled");
+
+  expect(await codeLink.removeWorktrees(projectId, [late.dir, locked.dir])).toEqual([
+    { dir: late.dir, removed: true, reason: null, branch: "kept", remoteBranch: null },
+    { dir: locked.dir, removed: true, reason: null, branch: "kept", remoteBranch: null }
+  ]);
+  fs.rmSync(lock);
+  squash(late.branch);
+
+  // Listed with what holds each; a branch a worktree has, an open ticket's and one on no ticket are not among them.
+  const finishedAt = (id: string) => items.get(projectId, id)!.updatedAt;
+  expect((await codeLink.leftBranchesOf(projectId)).map((each) => [each.branch, each.hold, each.removeAt])).toEqual(
+    [
+      [outside.branch, null, finishedAt(outside.item.id)],
+      [late.branch, null, finishedAt(late.item.id)],
+      [locked.branch, null, finishedAt(locked.item.id)],
+      [unmerged.branch, "unmerged", null]
+    ].sort((a, b) => String(a[0]).localeCompare(String(b[0])))
+  );
+
+  // Each setting is followed: cleanup off, deleting branches off, a keeping time not over yet.
+  const all = [outside.branch, late.branch, locked.branch];
+  keep({ enabled: false });
+  await codeLink.sweepWorktrees();
+  expect(await left(outside.branch)).toMatchObject({ hold: null, removeAt: null });
+  keep({ keepDays: 0, dropBranch: false });
+  await codeLink.sweepWorktrees();
+  expect(await left(outside.branch)).toMatchObject({ hold: null, removeAt: null });
+  keep({ keepDays: 1 });
+  await codeLink.sweepWorktrees();
+  expect(await left(outside.branch)).toMatchObject({ hold: null, removeAt: finishedAt(outside.item.id) + day });
+  expect(here()).toEqual(expect.arrayContaining(all));
+
+  keep({ keepDays: 0 });
+  expect(await codeLink.sweepWorktrees()).toBe(0);
+  expect(here().sort()).toEqual(["main", "scratch", open.branch, held.branch, unmerged.branch].sort());
+  expect((await codeLink.leftBranchesOf(projectId)).map((each) => each.branch)).toEqual([unmerged.branch]);
+  expect(fs.existsSync(held.dir)).toBe(true);
+}, 30_000);

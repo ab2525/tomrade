@@ -35,7 +35,7 @@ import { SessionPanel, type AnswerResult, type SessionGlance, type SessionPanelV
 import type { ChangedFile, ChangeFileOptions, ChangeReviewed, ChangesOptions, ChangesSummary, ChangesView } from "./changes.js";
 import { fileInside, findEditor, openInEditor, type EditorOpened } from "./editor.js";
 import { Changes } from "./changes-read.js";
-import { WORKTREE_SECTION, Worktrees, type WorktreeOverview, type WorktreeRemoval, type WorktreeView } from "./worktrees.js";
+import { WORKTREE_SECTION, Worktrees, type LeftBranch, type WorktreeOverview, type WorktreeRemoval, type WorktreeView } from "./worktrees.js";
 import { Landing, type MergeCause, type MergeCheckView, type MergeLocalResult, type OpenPrResult, type PrChecks } from "./landing.js";
 import { Orientation } from "./orientation.js";
 import { SYNC_PROMPT, syncInstructions, syncPrompt, type SyncScope } from "./sync.js";
@@ -254,6 +254,8 @@ declare module "@tomradex/ipc" {
     "codeLink.worktree": (projectId: string, itemId: string) => string | null;
     /** The worktrees Tomrade made for the project's repositories on this machine, with what holds each. */
     "codeLink.worktrees": (projectId: string) => WorktreeView[];
+    /** The finished tickets' branches the project's checkouts still have with no worktree on them, and what holds each. */
+    "codeLink.leftBranches": (projectId: string) => LeftBranch[];
     /** Every open project's worktrees by repository, and the disk the Hub keeps them on. */
     "codeLink.worktreeOverview": () => WorktreeOverview;
     /** How much disk one of them takes, in bytes; reading it takes a while. */
@@ -879,6 +881,7 @@ export class CodeLink extends Service implements CodeLinkReader {
       ctx.ipc.handle("codeLink.resolveMerge", (projectId, itemId, requestedBy) => ctx.codeLink.resolveMerge(projectId, itemId, requestedBy));
       ctx.ipc.handle("codeLink.worktree", (projectId, itemId) => ctx.codeLink.worktreeOf(projectId, itemId));
       ctx.ipc.handle("codeLink.worktrees", (projectId) => ctx.codeLink.worktreesOf(projectId));
+      ctx.ipc.handle("codeLink.leftBranches", (projectId) => ctx.codeLink.leftBranchesOf(projectId));
       ctx.ipc.handle("codeLink.worktreeOverview", () => ctx.codeLink.worktreeOverview());
       ctx.ipc.handle("codeLink.worktreeSize", (projectId, dir) => ctx.codeLink.worktreeSize(projectId, dir));
       ctx.ipc.handle("codeLink.removeWorktrees", (projectId, dirs, strays) => ctx.codeLink.removeWorktrees(projectId, dirs, strays === true));
@@ -1441,6 +1444,11 @@ export class CodeLink extends Service implements CodeLinkReader {
     return this.worktreeCare.list(projectId);
   }
 
+  /** The finished tickets' branches the project's checkouts still have with no worktree on them, and what holds each. */
+  leftBranchesOf(projectId: string): Promise<LeftBranch[]> {
+    return this.worktreeCare.branches(projectId);
+  }
+
   /** Every open project's worktrees by repository, and the disk the Hub keeps them on. */
   worktreeOverview(): Promise<WorktreeOverview> {
     return this.worktreeCare.overview();
@@ -1455,7 +1463,7 @@ export class CodeLink extends Service implements CodeLinkReader {
     return this.worktreeCare.remove(projectId, dirs, strays);
   }
 
-  /** One pass now over every open project's finished worktrees, as the timer makes; how many went. */
+  /** One pass now over every open project's finished worktrees and the branches left of earlier ones, as the timer makes; how many worktrees went. */
   sweepWorktrees(): Promise<number> {
     return this.worktreeCare.sweep();
   }

@@ -1,8 +1,8 @@
 import { useState } from "react";
-import type { WorktreeHold, WorktreeView } from "@tomradex/code-link";
+import type { LeftBranch, WorktreeHold, WorktreeView } from "@tomradex/code-link";
 import { Icon } from "~/components/icons";
 import { FoldChevron, FoldChevronSpace, StatusMark } from "~/components/ui/atoms";
-import { WORKTREE_HOLD_KEY, diskSize, removalSummary, useRemoveWorktrees, useWorktreeSizes, useWorktrees, worktreeCanGo, worktreePlace, worktreeState } from "~/lib/codeLink";
+import { WORKTREE_HOLD_KEY, diskSize, leftBranchState, removalSummary, useLeftBranches, useRemoveWorktrees, useWorktreeSizes, useWorktrees, worktreeCanGo, worktreePlace, worktreeState } from "~/lib/codeLink";
 import { useConfirm } from "~/lib/confirm";
 import { intlTag, useI18n } from "~/lib/i18n";
 import { reveal, revealLabel } from "~/lib/shell";
@@ -18,6 +18,9 @@ export function RepoWorktrees({ projectId, repoId }: { projectId: string; repoId
   const { t } = useI18n();
   const toast = useToast();
   const [open, setOpen] = useState(false);
+  const [branchesOpen, setBranchesOpen] = useState(false);
+  const left = useLeftBranches(projectId);
+  const branches = (left.data ?? []).filter((branch) => branch.repoId === repoId);
   // What can go comes first; the rest in the order of their tickets.
   const listed = useWorktrees(projectId);
   const trees = (listed.data ?? [])
@@ -64,8 +67,8 @@ export function RepoWorktrees({ projectId, repoId }: { projectId: string; repoId
               </span>
             )}
           </span>
-          <button type="button" className="btn btn-ghost repo-worktrees-recheck" disabled={listed.isFetching} onClick={() => void listed.refetch()}>
-            {listed.isFetching ? t("repositories.worktreesRechecking") : t("repositories.worktreesRecheck")}
+          <button type="button" className="btn btn-ghost repo-worktrees-recheck" disabled={listed.isFetching || left.isFetching} onClick={() => void Promise.all([listed.refetch(), left.refetch()])}>
+            {listed.isFetching || left.isFetching ? t("repositories.worktreesRechecking") : t("repositories.worktreesRecheck")}
           </button>
           {!none && (
             <button type="button" className="btn btn-secondary repo-worktrees-clear" disabled={!finished.length || remove.isPending} onClick={() => take(finished.map((tree) => tree.dir))}>
@@ -81,9 +84,52 @@ export function RepoWorktrees({ projectId, repoId }: { projectId: string; repoId
           ))}
         </div>
       )}
+      {branches.length > 0 && (
+        <>
+          <div className="fold-row repo-worktrees" data-testid="repo-left-branches">
+            <FoldChevron open={branchesOpen} label={t(branchesOpen ? "repositories.leftBranchesHide" : "repositories.leftBranchesShow")} onToggle={() => setBranchesOpen((v) => !v)} />
+            <div className="cfg-row" style={{ marginTop: 0 }}>
+              <Icon name="i-branch" size={14} style={{ color: "var(--meta)" }} />
+              <span className="repo-remote-copy">
+                <span className="cfg-name">{t("repositories.leftBranches", { n: branches.length })}</span>
+                <span className="meta-txt repo-remote-detail">{t("repositories.leftBranchesMerged", { n: branches.filter((branch) => !branch.hold).length })}</span>
+              </span>
+            </div>
+          </div>
+          {branchesOpen && (
+            <div className="fold-row-body stack-2 repo-worktree-list">
+              {branches.map((branch) => (
+                <LeftBranchRow key={branch.branch} branch={branch} />
+              ))}
+            </div>
+          )}
+        </>
+      )}
       <p className="meta-txt dense">{t("repositories.worktreesNote")}</p>
+      {branches.length > 0 && <p className="meta-txt dense">{t("repositories.leftBranchesNote")}</p>}
       {trees.some((tree) => tree.outside) && <p className="meta-txt dense">{t("repositories.worktreesOutsideNote")}</p>}
     </>
+  );
+}
+
+/** A finished ticket's branch that outlived its worktree: whose it is, and why it is still there or when it goes. */
+function LeftBranchRow({ branch }: { branch: LeftBranch }) {
+  const { t, locale } = useI18n();
+  const state = leftBranchState(branch, Date.now());
+  const when = new Intl.DateTimeFormat(intlTag(locale), { dateStyle: "medium", timeStyle: "short" });
+  return (
+    <div className="cfg-row repo-worktree" data-hold={branch.hold ?? "none"} data-branch={branch.branch} style={{ marginTop: 0 }}>
+      <span className="repo-remote-copy">
+        <span className="cfg-name repo-worktree-ticket" title={`${branch.ticket.key} ${branch.ticket.title}`}>
+          <StatusMark status={branch.ticket.status} />
+          <span className="num">{branch.ticket.key}</span>
+          <span className="repo-worktree-title">{branch.ticket.title}</span>
+        </span>
+        <span className="meta-txt repo-worktree-state">
+          <span className="num">{branch.branch}</span> · {t(state.key, state.at ? { when: when.format(state.at) } : undefined)}
+        </span>
+      </span>
+    </div>
   );
 }
 

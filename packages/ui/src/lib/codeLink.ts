@@ -1,7 +1,7 @@
 import type { MessageKey } from "~/lib/i18n";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import type {} from "@tomradex/code-link";
-import type { ConnectAgent, ConnectMode, MergeCheckView, RepoPolicyPatch, StartBatchRequest, StartOptions, WorktreeGroup, WorktreeHold, WorktreeRemoval, WorktreeView } from "@tomradex/code-link";
+import type { ConnectAgent, ConnectMode, LeftBranch, MergeCheckView, RepoPolicyPatch, StartBatchRequest, StartOptions, WorktreeGroup, WorktreeHold, WorktreeRemoval, WorktreeView } from "@tomradex/code-link";
 import { invoke } from "./api";
 import { invalidateWorkspace, keys } from "./queries";
 import { reportAction } from "./analytics";
@@ -124,6 +124,16 @@ export function useRecheckRemote(projectId: string, remote: string) {
 
 /** The worktrees Tomrade made for the project's repositories on this machine. Each read asks git about them, so the page that lists them asks as it opens and after a removal. */
 export const useWorktrees = (projectId: string) => useQuery({ queryKey: keys.codeLink.worktrees(projectId), queryFn: () => invoke("codeLink.worktrees", projectId) });
+
+/** The finished tickets' branches the project's checkouts still have with no worktree on them. Asked as the page opens: each read asks git what is on them. */
+export const useLeftBranches = (projectId: string) => useQuery({ queryKey: keys.codeLink.leftBranches(projectId), queryFn: () => invoke("codeLink.leftBranches", projectId) });
+
+/** Why a left branch is still there, or when it goes: one line under its name. */
+export function leftBranchState(branch: Pick<LeftBranch, "hold" | "removeAt">, now: number): { key: MessageKey; at?: number } {
+  if (branch.hold) return { key: "repositories.leftBranchHold_unmerged" };
+  if (branch.removeAt === null) return { key: "repositories.leftBranchFree" };
+  return branch.removeAt <= now ? { key: "repositories.leftBranchDueNow" } : { key: "repositories.leftBranchDue", at: branch.removeAt };
+}
 
 /** Every open project's worktrees by repository, and the disk the Hub keeps them on: what Settings shows of them. */
 export const useWorktreeOverview = () => useQuery({ queryKey: keys.codeLink.worktreeOverview, queryFn: () => invoke("codeLink.worktreeOverview") });

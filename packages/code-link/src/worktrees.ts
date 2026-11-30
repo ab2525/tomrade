@@ -15,7 +15,7 @@ const WorktreeSettings = z.object({
   enabled: z.boolean().default(true).meta({ title: "Remove a finished ticket's worktree" }).describe("Once a ticket is Done or Cancelled, the worktree Tomrade made for it is removed from this computer — only when nothing would be lost: no uncommitted or untracked files, no session still in it. Starting the ticket again brings the worktree back."),
   outside: z.boolean().default(false).meta({ title: "Also remove ones made outside the Hub" }).describe("Worktrees made somewhere else — by an agent in your own terminal, or by you — are removed the same way once every ticket they were worked for is Done or Cancelled, and only when nothing would be lost. One on no ticket is never touched."),
   keepDays: z.number().int().min(0).max(365).default(1).meta({ title: "Keep for (days)" }).describe("How long a finished ticket's worktree stays before it is removed. 0 removes it soon after the ticket finishes."),
-  dropBranch: z.boolean().default(true).meta({ title: "Delete its local branch too" }).describe("When a worktree is removed — by this cleanup, or by you — its local branch is deleted with it, only when every commit on it is kept elsewhere: merged into the default branch, squash-merged into it, or on the remote. Otherwise the branch stays."),
+  dropBranch: z.boolean().default(true).meta({ title: "Delete its local branch too" }).describe("When a worktree is removed — by this cleanup, or by you — its local branch is deleted with it, only when every commit on it is kept elsewhere: merged into the default branch, squash-merged into it, or on the remote. Otherwise the branch stays. A finished ticket's branch left with no worktree — the worktree was removed elsewhere, or the branch could not go at the time — is deleted by the cleanup once the default branch has all of it."),
   dropRemoteBranch: z.boolean().default(true).meta({ title: "Delete its branch on the remote too" }).describe("The branch of the same name on the remote is deleted as well — only when the remote's default branch already has everything on it (merged, or squash-merged), and only where pushing from Tomrade is on for the repository. A branch that was pushed but never merged stays on the remote.")
 });
 type WorktreeSettings = z.infer<typeof WorktreeSettings>;
@@ -36,7 +36,7 @@ export const WORKTREE_SECTION: SettingsSection<WorktreeSettings> = {
         enabled: { title: "移除已结束工单的 worktree", description: "工单完成或取消后，Tomrade 为它建的 worktree 会从这台电脑上移除——只在不丢东西时：没有未提交改动和未跟踪文件，也没有会话还在里面。重新开始这张工单就能把 worktree 带回来。" },
         outside: { title: "也移除在 Hub 之外建的 worktree", description: "在别处建的 worktree（终端里的智能体建的，或你自己建的）也一样处理：它对应的工单都已完成或取消、移除不会丢东西时就移除。不属于任何工单的永远不动。" },
         keepDays: { title: "保留天数", description: "已结束工单的 worktree 保留多久再移除。0 表示工单结束后很快移除。" },
-        dropBranch: { title: "同时删除本地分支", description: "移除 worktree 时（自动清理，或你手动移除），它的本地分支会一起删除——只在分支上的每个提交都在别处还有时：已合并进默认分支、已 squash 合并进去，或远端有这条分支。否则分支保留。" },
+        dropBranch: { title: "同时删除本地分支", description: "移除 worktree 时（自动清理，或你手动移除），它的本地分支会一起删除——只在分支上的每个提交都在别处还有时：已合并进默认分支、已 squash 合并进去，或远端有这条分支。否则分支保留。已结束工单留下的没有 worktree 的分支（worktree 是在别处移除的，或当时分支没能删掉），在默认分支包含它的全部内容后由自动清理删除。" },
         dropRemoteBranch: { title: "同时删除远端分支", description: "远端的同名分支也会一起删除——只在远端的默认分支已经包含它的全部内容时（已合并，或已 squash 合并），并且这个仓库允许 Tomrade 推送。只推送过、没有合并的分支会留在远端。" }
       }
     }
@@ -77,6 +77,21 @@ export interface WorktreeView {
    * tickets are finished and nothing holds it.
    */
   outside: boolean;
+}
+
+/**
+ * A branch of a finished ticket that no worktree has checked out any more: what a worktree removed outside Tomrade
+ * left in the checkout, or one whose branch could not go with it at the time.
+ */
+export interface LeftBranch {
+  repoId: string;
+  branch: string;
+  /** The ticket its name names. */
+  ticket: { id: string; key: string; title: string; status: ItemStatus };
+  /** The default branch does not have everything on it; null when deleting it loses nothing. */
+  hold: "unmerged" | null;
+  /** When cleanup deletes it by itself; null when it will not: it is held, or cleanup or deleting branches is off. */
+  removeAt: number | null;
 }
 
 /** One repository's worktrees, in one open project. */
@@ -155,6 +170,19 @@ const within = (dir: string, inner: string | null): boolean => {
 /** `checkout`: where git is asked about it; null for a stray, which no checkout has. */
 type Tree = WorktreeView & { checkout: string | null };
 
+/** A left branch before git is asked what is on it. */
+interface Left {
+  repoId: string;
+  checkout: string;
+  branch: string;
+  base: string;
+  ticket: LeftBranch["ticket"];
+  finishedAt: number;
+}
+
+/** What became of a branch and the one of its name on the remote, and why the local one stayed. */
+type Dropped = Pick<WorktreeRemoval, "branch" | "remoteBranch"> & { why: string | null };
+
 /**
  * The worktrees of the project's checkouts, and their end. One Tomrade made under the Hub for a ticket goes once the
  * ticket is done or cancelled and nothing would be lost with it; everything else stays until a person removes it, and
@@ -162,6 +190,9 @@ type Tree = WorktreeView & { checkout: string | null };
  * or by the person — is listed and counted with the rest, and removed on a person's word, or by the same rule once
  * the `outside` setting says so and it was worked for a ticket. The person's own
  * checkout is never one of them.
+ *
+ * A finished ticket's branch that outlived its worktree — the worktree was removed elsewhere, or the branch could not
+ * go with it then — is looked at again on every pass, and goes once the default branch has all of it.
  */
 export class Worktrees {
   private readonly ctx: Context;
@@ -173,6 +204,10 @@ export class Worktrees {
   private readonly listed = new Map<string, Set<string>>();
   private timer: NodeJS.Timeout | null = null;
   private sweeping: Promise<number> | null = null;
+  /** Per checkout and ref, the tips the last answer was for: an old branch is compared with all the default branch took since. */
+  private readonly landings = new Map<string, { tips: string; landed: boolean }>();
+  /** Per left branch, the last reason logged for its staying: said once, not on every pass. */
+  private readonly stays = new Map<string, string>();
 
   constructor(private readonly host: WorktreesDeps) {
     this.ctx = host.ctx;
@@ -187,6 +222,23 @@ export class Worktrees {
   /** Every worktree of the project's repositories that Tomrade made on this machine, with what holds each. */
   async list(projectId: string): Promise<WorktreeView[]> {
     return (await this.trees(projectId)).map(({ checkout: _checkout, ...view }) => view);
+  }
+
+  /** The finished tickets' branches the project's checkouts still have with no worktree on them, as this machine sees them now. */
+  async branches(projectId: string): Promise<LeftBranch[]> {
+    const settings = this.settings();
+    const left = await this.left(projectId);
+    const out: LeftBranch[] = left.map(({ repoId, branch, ticket }) => ({ repoId, branch, ticket, hold: null, removeAt: null }));
+    const turns = left.map((_, index) => index);
+    await Promise.all(Array.from({ length: Math.min(LOOKS_AT_ONCE, turns.length) }, async () => {
+      for (let index = turns.pop(); index !== undefined; index = turns.pop()) {
+        const each = left[index]!;
+        const landed = await this.landedIn(each.checkout, `refs/heads/${each.branch}`, [`refs/remotes/origin/${each.base}`, `refs/heads/${each.base}`]);
+        out[index]!.hold = landed ? null : "unmerged";
+        out[index]!.removeAt = landed && settings.enabled && settings.dropBranch ? each.finishedAt + settings.keepDays * DAY_MS : null;
+      }
+    }));
+    return out;
   }
 
   /** Every open project's worktrees by repository, each worktree once, with the disk the Hub keeps them on. */
@@ -222,7 +274,7 @@ export class Worktrees {
     return out;
   }
 
-  /** One pass over the open projects: finished tickets' worktrees whose keeping time is over go. How many went. */
+  /** One pass over the open projects: finished tickets' worktrees whose keeping time is over go, and the branches left of earlier ones. How many worktrees went. */
   sweep(): Promise<number> {
     this.sweeping ??= this.pass().finally(() => { this.sweeping = null; });
     return this.sweeping;
@@ -273,7 +325,8 @@ export class Worktrees {
         let gone = 0;
         const fresh = this.freshen();
         for (const tree of due) if ((await this.take(projectId, tree, fresh)).removed) gone++;
-        if (gone) this.host.notify(projectId);
+        const branches = await this.tidy(projectId, fresh);
+        if (gone || branches) this.host.notify(projectId);
         removed += gone;
       } catch (error) {
         this.ctx.logger.warn(`removing finished worktrees of ${projectId} failed: ${errorMessage(error)}`);
@@ -305,22 +358,72 @@ export class Worktrees {
     }
     this.sizes.delete(tree.dir);
     if (this.host.worktrees.get(tree.threadId) === tree.dir) this.host.worktrees.delete(tree.threadId);
-    const branches = await this.dropBranches(projectId, tree, fresh);
-    this.ctx.logger.info(`removed worktree ${tree.dir}${tree.tickets.length ? ` (${tree.tickets.map((ticket) => ticket.key).join(", ")})` : ""}; ${!tree.checkout ? "git no longer knew it" : !tree.branch ? "it was on no branch" : `its branch ${tree.branch} ${branches.branch === "deleted" ? "went with it" : "stays"}`}`);
+    const { why, ...branches } = await this.dropBranches(projectId, tree, fresh);
+    this.ctx.logger.info(`removed worktree ${tree.dir}${tree.tickets.length ? ` (${tree.tickets.map((ticket) => ticket.key).join(", ")})` : ""}; ${!tree.checkout ? "git no longer knew it" : !tree.branch ? "it was on no branch" : `its branch ${tree.branch} ${branches.branch === "deleted" ? "went with it" : `stays: ${why}`}`}`);
     return { dir: tree.dir, removed: true, reason: null, ...branches };
+  }
+
+  /** The branches left of finished tickets whose keeping time is over: each goes once the default branch has all of it. How many went. */
+  private async tidy(projectId: string, fresh: Freshen): Promise<number> {
+    const settings = this.settings();
+    if (!settings.dropBranch) return 0;
+    const now = Date.now();
+    let gone = 0;
+    for (const left of await this.left(projectId)) {
+      if (left.finishedAt + settings.keepDays * DAY_MS > now) continue;
+      const at = `${left.checkout}\n${left.branch}`;
+      const { branch, why } = await this.dropBranches(projectId, left, fresh, true);
+      if (branch === "deleted") {
+        gone++;
+        this.stays.delete(at);
+      } else if (why && this.stays.get(at) !== why) {
+        this.stays.set(at, why);
+        this.ctx.logger.info(`branch ${left.branch} (${left.ticket.key}) has no worktree and stays: ${why}`);
+      }
+    }
+    return gone;
+  }
+
+  /**
+   * The local branches of the project's checkouts that name a finished ticket of it and that no worktree has checked
+   * out: not the person's own checkout either, and never the default branch.
+   */
+  private async left(projectId: string): Promise<Left[]> {
+    const prefix = this.host.prefixOf(projectId);
+    const out: Left[] = [];
+    const asked = new Set<string>();
+    for (const repo of this.ctx.repos.list(projectId)) {
+      const placed = this.ctx.repos.checkout(repo.remote);
+      const checkout = placed.problem ? null : placed.checkout;
+      if (!checkout || asked.has(checkout)) continue;
+      asked.add(checkout);
+      const refs = await this.git(["for-each-ref", "--format=%(refname:short)%09%(worktreepath)", "refs/heads"], { cwd: checkout, ok: true });
+      if (refs.code !== 0) continue;
+      for (const line of refs.stdout.split(/\r?\n/)) {
+        const [branch = "", held = ""] = line.split("\t");
+        if (!branch || held || branch === repo.defaultBranch) continue;
+        const named = parseBranch(branch, prefix);
+        const item = named === null ? null : this.ctx.items.getByKey(projectId, `${prefix}-${named}`);
+        if (!item || !FINISHED.has(item.status)) continue;
+        out.push({ repoId: repo.id, checkout, branch, base: repo.defaultBranch, ticket: { id: item.id, key: item.key, title: item.title, status: item.status }, finishedAt: item.updatedAt });
+      }
+    }
+    return out;
   }
 
   /**
    * What goes with a removed worktree: its local branch, and the branch of the same name on the remote, each only when
-   * nothing on it would be lost and its setting says so. Never the default branch.
+   * nothing on it would be lost and its setting says so. Never the default branch. `left`: the branch had no worktree
+   * any more, and goes only once the default branch has all of it.
    */
-  private async dropBranches(projectId: string, tree: Tree, fresh: Freshen): Promise<Pick<WorktreeRemoval, "branch" | "remoteBranch">> {
-    const repo = this.ctx.repos.get(projectId, tree.repoId);
-    const { checkout, branch } = tree;
-    if (!checkout || !branch || !repo) return { branch: null, remoteBranch: null };
+  private async dropBranches(projectId: string, at: { repoId: string; checkout: string | null; branch: string | null }, fresh: Freshen, left = false): Promise<Dropped> {
+    const repo = this.ctx.repos.get(projectId, at.repoId);
+    const { checkout, branch } = at;
+    if (!checkout || !branch || !repo) return { branch: null, remoteBranch: null, why: null };
     const settings = this.settings();
     const base = repo.defaultBranch;
-    if (branch === base || (!settings.dropBranch && !settings.dropRemoteBranch)) return { branch: "kept", remoteBranch: null };
+    if (branch === base) return { branch: "kept", remoteBranch: null, why: "it is the default branch" };
+    if (!settings.dropBranch && !settings.dropRemoteBranch) return { branch: "kept", remoteBranch: null, why: "deleting branches is off in Settings" };
     const run = (args: string[]) => this.git(args, { cwd: checkout, ok: true });
     const tipOf = async (ref: string) => {
       const found = await run(["rev-parse", "--verify", "--quiet", ref]);
@@ -335,21 +438,25 @@ export class Worktrees {
     const remoteTip = asked ? await tipOf(remote) : null;
 
     let dropped: "deleted" | "kept" = "kept";
+    let why: string | null = settings.dropBranch ? null : "deleting local branches is off in Settings";
     if (settings.dropBranch && localTip) {
       const merged = await this.landedIn(checkout, local, [remoteBase, `refs/heads/${base}`]);
-      const pushed = !merged && !!remoteTip && (await run(["merge-base", "--is-ancestor", local, remote])).code === 0;
-      // -D, since git's own -d knows nothing of a squash: the checks above are the ones that decide. It still refuses a branch another worktree has checked out.
-      if ((merged || pushed) && (await run(["branch", "-D", branch])).code === 0) {
-        dropped = "deleted";
-        this.ctx.logger.info(`deleted branch ${branch} (was ${localTip}): ${merged ? `${base} has all of it` : "the remote has it"}`);
-      }
+      const pushed = !left && !merged && !!remoteTip && (await run(["merge-base", "--is-ancestor", local, remote])).code === 0;
+      if (merged || pushed) {
+        // -D, since git's own -d knows nothing of a squash: the checks above are the ones that decide. It still refuses a branch another worktree has checked out.
+        const gone = await run(["branch", "-D", branch]);
+        if (gone.code === 0) {
+          dropped = "deleted";
+          this.ctx.logger.info(`deleted branch ${branch} (was ${localTip}): ${merged ? `${base} has all of it` : "the remote has it"}`);
+        } else why = `git refused: ${(gone.stderr || gone.stdout).trim().split("\n").pop() ?? ""}`;
+      } else why = `${base} does not have all of it${asked ? (left ? "" : ", nor does the remote") : ", and the remote could not be asked"}`;
     }
 
     let remoteDropped: "deleted" | "kept" | null = null;
     if (remoteTip) {
       remoteDropped = "kept";
       // Once this one is gone nothing else has its commits, so only what the remote's own default branch already took; and only where Tomrade may push at all.
-      const may = settings.dropRemoteBranch && this.store.repoState(projectId, tree.repoId)?.agentPush !== false;
+      const may = settings.dropRemoteBranch && this.store.repoState(projectId, at.repoId)?.agentPush !== false;
       if (may && (await this.landedIn(checkout, remote, [remoteBase]))) {
         // Deleted only if it is still the commit that was judged.
         const pushed = await run(["push", "-q", `--force-with-lease=refs/heads/${branch}:${remoteTip}`, "origin", `:refs/heads/${branch}`]);
@@ -359,7 +466,7 @@ export class Worktrees {
         }
       }
     }
-    return { branch: dropped, remoteBranch: remoteDropped };
+    return { branch: dropped, remoteBranch: remoteDropped, why: dropped === "deleted" ? null : why };
   }
 
   /**
@@ -370,7 +477,23 @@ export class Worktrees {
   private async landedIn(checkout: string, ref: string, bases: string[]): Promise<boolean> {
     const run = (args: string[]) => this.git(args, { cwd: checkout, ok: true });
     const there: string[] = [];
-    for (const base of bases) if ((await run(["rev-parse", "--verify", "--quiet", base])).code === 0) there.push(base);
+    const tips: string[] = [];
+    for (const name of [ref, ...bases]) {
+      const found = await run(["rev-parse", "--verify", "--quiet", name]);
+      if (found.code !== 0) continue;
+      tips.push(`${name}=${found.stdout.trim()}`);
+      if (name !== ref) there.push(name);
+    }
+    // The answer holds while none of them moves.
+    const known = this.landings.get(`${checkout}\n${ref}`);
+    if (known?.tips === tips.join(" ")) return known.landed;
+    const landed = await this.landed(checkout, ref, there);
+    this.landings.set(`${checkout}\n${ref}`, { tips: tips.join(" "), landed });
+    return landed;
+  }
+
+  private async landed(checkout: string, ref: string, there: string[]): Promise<boolean> {
+    const run = (args: string[]) => this.git(args, { cwd: checkout, ok: true });
     for (const base of there) if ((await run(["merge-base", "--is-ancestor", ref, base])).code === 0) return true;
     for (const base of there) {
       const fork = (await run(["merge-base", base, ref])).stdout.trim();

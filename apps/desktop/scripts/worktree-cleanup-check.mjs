@@ -162,6 +162,31 @@ const run = async () => {
   check("with nothing finished left, the button rests", await wait(() => $(`${head}.querySelector('.repo-worktrees-clear')?.disabled === true`)));
   await shot("worktree-cleanup-02-removed");
 
+  // ── The branch it left: listed while main lacks its commit, deleted by the cleanup once main has it ──
+  const branches = () => execSync("git branch --format='%(refname:short)'", { cwd: repoDir, encoding: "utf8" }).split("\n").filter(Boolean);
+  const leftBranch = branches().find((name) => name.startsWith(`${merged.item.key.toLowerCase()}/`));
+  const leftHead = `document.querySelector('[data-repo="${repo.id}"] [data-testid="repo-left-branches"]')`;
+  const leftText = () => $(`${leftHead}?.textContent ?? ''`);
+  const leftRows = () => $(`[...document.querySelectorAll('[data-repo="${repo.id}"] .repo-worktree[data-branch]')].map((row) => ({ hold: row.dataset.hold, branch: row.dataset.branch, text: row.textContent }))`);
+  check("the branch the removed worktree left is counted under the repository, as not merged", await wait(async () => (await leftText()).includes("Branches finished tickets left here: 1") && (await leftText()).includes("0 merged")), await leftText());
+  check("a repository with none has no such row", await $(`!document.querySelector('[data-repo="${quiet.id}"] [data-testid="repo-left-branches"]')`));
+  await press(`${leftHead}.querySelector('.fold-chev')`);
+  check("unfolded, it names its ticket and its branch, and says what holds it", await wait(async () => { const [r] = await leftRows(); return r?.branch === leftBranch && r.hold === "unmerged" && r.text.includes(merged.item.key) && r.text.includes("Has commits the default branch does not have"); }), await leftRows());
+  await $(`${leftHead}?.scrollIntoView({ block: "center" });true`);
+  await sleep(300);
+  await shot("worktree-cleanup-02b-left-branch");
+  execSync(`git -c user.email=dev@localhost -c user.name=Dev merge -q --no-ff -m merge ${leftBranch}`, { cwd: repoDir, stdio: "ignore" });
+  await press(`${head}.querySelector('.repo-worktrees-recheck')`);
+  check("merged into main, Check again says when the cleanup deletes it", await wait(async () => { const [r] = await leftRows(); return r?.hold === "none" && r.text.includes("Merged. Deleted by itself after") && (await leftText()).includes("1 merged"); }), await leftRows());
+  // The keeping time over: the next pass takes the branch, and neither worktree something still holds.
+  const keeping = ctx.settings.value("worktrees");
+  ctx.settings.set({ ...ctx.settings.get(), worktrees: { ...keeping, keepDays: 0 } });
+  await ctx.codeLink.sweepWorktrees();
+  ctx.settings.set({ ...ctx.settings.get(), worktrees: keeping });
+  check("the next cleanup deletes it, and nothing else", !branches().includes(leftBranch) && branches().length === 3 && fs.existsSync(scratch.worktree) && fs.existsSync(open.worktree), branches());
+  await press(`${head}.querySelector('.repo-worktrees-recheck')`);
+  check("and its row is gone", await wait(async () => !(await $(`!!${leftHead}`))), await leftText());
+
   // What held it is gone: it is finished like the other, and one press takes it.
   fs.rmSync(path.join(scratch.worktree, "notes.txt"));
   ctx.codeLink.sweepWorktrees();

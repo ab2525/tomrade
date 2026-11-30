@@ -175,6 +175,8 @@ export const keys = {
     worktrees: (projectId: string) => ["codeLinkWorktrees", projectId] as const,
     /** Every project's at once, for Settings; `worktreesAll` is this and each project's list. */
     worktreeOverview: ["codeLinkWorktrees", "overview"] as const,
+    /** Under the project's worktrees, so a removal asks about both again. */
+    leftBranches: (projectId: string) => ["codeLinkWorktrees", projectId, "branches"] as const,
     worktreesAll: ["codeLinkWorktrees"] as const,
     worktreeSize: (projectId: string, dir: string) => ["codeLinkWorktreeSize", projectId, dir] as const,
     /** A ticket's diff, one read per code link, scope and whitespace choice; `changesAll` is every one of the project's. */
