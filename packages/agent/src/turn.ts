@@ -42,6 +42,8 @@ export interface TurnInput {
    * says nothing about what may be read — every path reads either way.
    */
   filesIndex?: { markdown: string; digest: string };
+  /** What a plugin recalls for this turn (notes that may bear on it); discovery only. */
+  recall?: string;
   /** The project's rules, as the person wrote them: every engine follows them. */
   rules?: string;
   /** Ephemeral subprocess credentials supplied by plugins; never persist or include in prompts. */

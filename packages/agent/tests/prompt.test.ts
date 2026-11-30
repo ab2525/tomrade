@@ -26,3 +26,10 @@ it("leaves a ticket's coding turn without the main-conversation rules and the mi
   expect(text).not.toContain("read the repository first");
   expect(text).not.toContain("No project brief is recorded yet");
 });
+
+it("adds what a plugin recalled as one section, and nothing without it", () => {
+  const recall = "Memory notes that may bear on this conversation:\n- memory/a.md — A: x";
+  const sections = promptSections(turn({ recall }), io);
+  expect(sections.filter((s) => s === recall)).toHaveLength(1);
+  expect(promptSections(turn({}), io).join("\n")).not.toContain("Memory notes");
+});
