@@ -412,6 +412,10 @@ plugins:
   - id: inbox-triage
     name: "@tomradex/inbox-triage"
     implements: [inboxTriager]
+  # queue_batch_draft: a general ticket's document written from a compact brief
+  # through the Batch API at half price, delivered for review when it lands.
+  - id: batch-draft
+    name: "@tomradex/batch-draft"
   # The backlog method: playbooks, workflows, compound tools, the dedup policy.
   - id: agent-backlog
     name: "@tomradex/agent-backlog"

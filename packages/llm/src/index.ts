@@ -232,6 +232,8 @@ export interface LlmService extends LLMProvider {
   /** Offer a model for worker calls: while no profile is configured, and in place of a worker that fails. Returns the withdrawal. */
   lend(model: LentModel): () => void;
   worker(): Promise<WorkerStatus>;
+  /** Whether a call with `delivery: "batch"` and no `preferEngine` would go through a batch API now. */
+  workerBatches(): Promise<boolean>;
   /** The worker profile's remembered one-token test, run once when nothing is remembered; null when the worker is not a profile. */
   workerTest(fresh?: boolean): Promise<WorkerTest | null>;
   /** Serve the profiles naming `provider.id`, and offer its presets; returns the withdrawal. */
@@ -930,6 +932,12 @@ export class Llm extends Service implements LlmService {
     return { ok: false, reason: source.reason };
   }
 
+  /** The same checks completeJson routes a batch call by. */
+  async workerBatches(): Promise<boolean> {
+    const source = await this.workerSource();
+    return source.kind === "profile" && source.profile.batch === true && !!this.batched(source.profile.id);
+  }
+
   async workerTest(fresh = false): Promise<WorkerTest | null> {
     const source = await this.workerSource();
     // A lent model proved itself through its agent; with nobody, the worker row already says why.
@@ -1156,6 +1164,10 @@ export class FakeLlm implements LlmService {
     return { ok: true, via: "profile", title: "fake" };
   }
 
+  async workerBatches(): Promise<boolean> {
+    return false;
+  }
+
   registerProvider(): () => void {
     return () => {};
   }
@@ -1212,6 +1224,7 @@ export const fakeChat = (model: ChatModel, respond?: (system: string, user: stri
       lend: () => () => {},
       registerProvider: () => () => {},
       worker: async () => ({ ok: true, via: "profile", title: "fake" }),
+      workerBatches: async () => false,
       workerTest: async () => ({ ok: true, at: 0, title: "fake" }),
       completeJson: async <T,>(schema: z.ZodType<T>, request: CompletionRequest): Promise<T> => {
         if (!respond) throw new LlmError("fakeChat was given no completeJson responder");

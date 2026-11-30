@@ -195,6 +195,9 @@
       "path": "../../packages/inbox-triage"
     },
     {
+      "path": "../../packages/batch-draft"
+    },
+    {
       "path": "../../packages/inbox"
     }
   ]

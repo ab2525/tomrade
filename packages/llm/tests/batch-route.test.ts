@@ -91,6 +91,7 @@ const ask = { system: "s", user: "u", purpose: "inbox" as const, delivery: "batc
 
 it("sends a batch call from a profile allowed to batch through its batch API", async () => {
   const t = await start();
+  expect(await t.llm.workerBatches()).toBe(true);
   const answer = t.llm.completeJson(schema, ask);
   await vi.advanceTimersByTimeAsync(BATCH_GATHER_MS);
   expect(t.submits).toHaveLength(1);
@@ -104,11 +105,13 @@ it("sends a batch call from a profile allowed to batch through its batch API", a
 
 it("goes standard when the profile is not allowed, the worker is lent, or a preferred agent is ready", async () => {
   const unset = await start({ batch: false });
+  expect(await unset.llm.workerBatches()).toBe(false);
   expect(await unset.llm.completeJson(schema, ask)).toEqual({ n: 1 });
   expect(unset.submits).toHaveLength(0);
 
   const lentWorker = await start({ worker: "lent:a" });
   lentWorker.lend();
+  expect(await lentWorker.llm.workerBatches()).toBe(false);
   expect(await lentWorker.llm.completeJson(schema, ask)).toEqual({ n: 2 });
   expect(lentWorker.submits).toHaveLength(0);
 
