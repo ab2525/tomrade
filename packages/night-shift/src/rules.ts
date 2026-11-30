@@ -1,4 +1,5 @@
 import type { ItemStatus } from "@tomradex/domain";
+import type { Judgement } from "./brief.js";
 
 /** Where a shift's agents work: a terminal pane the person can watch, or a background session in the assistant panel. */
 export type ShiftMode = "terminal" | "run";
@@ -140,6 +141,10 @@ export interface NightShift {
   spentUsd: number;
   /** The morning report, in the project's Files, once it is written. */
   briefPath: string | null;
+  /** The report's judgements by ticket id; "pending" went through the Batch API and has not landed yet. */
+  judgements?: Record<string, Judgement | "pending">;
+  /** How many judgements went through the Batch API. */
+  judgedByBatch?: number;
   /** Oldest first; absent on a run from before there were any. */
   steps?: ShiftStep[];
   found?: ShiftFinding[];
