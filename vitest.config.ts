@@ -37,6 +37,8 @@ export default defineConfig({
     include: ["packages/*/tests/**/*.test.ts", "apps/*/tests/**/*.test.ts"],
     // The usual output, then every failure sorted into timeout-under-load, network or real (docs/testing.md).
     reporters: ["default", "./packages/testkit/src/failure-kinds.ts"],
+    // An agent session's own env (its token, its folders) would make tests act as that session.
+    setupFiles: ["./packages/testkit/src/session-env.ts"],
     // Every worker spawns processes the system checks one at a time, and other sessions run tests too: more workers only lengthen that queue.
     maxWorkers: Number(process.env.TOMRADE_TEST_WORKERS) || 4,
     // Windows starts a process an order slower (git: 30-36 ms a call against a few on macOS), so a test that drives git a
