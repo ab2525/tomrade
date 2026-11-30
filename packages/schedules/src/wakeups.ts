@@ -154,9 +154,21 @@ export class Wakeups {
     return !!this.db(projectId).prepare("SELECT 1 FROM plugin_schedules_wakeups WHERE thread_id = ? AND state = 'pending' LIMIT 1").get(threadId);
   }
 
-  cancel(projectId: string, threadId: string, id: string, now = Date.now()): void {
+  /** The card the conversation shows for a wake-up; one id, so every state change updates the same card. */
+  card(w: Wakeup, now = Date.now()) {
+    const locale = this.locale();
+    return {
+      id: `wakeup:${w.id}`,
+      schema: "wakeup",
+      title: SCHEDULE_WORDS(locale)("wakeupTitle"),
+      data: { id: w.id, trigger: describe(w.trigger, locale, now), note: w.note, state: w.state, dueAt: w.dueAt, expiresAt: w.expiresAt, outcome: w.outcome }
+    };
+  }
+
+  /** `threadId` null: the person cancelling from the card, who needs no thread to prove it is theirs. */
+  cancel(projectId: string, threadId: string | null, id: string, now = Date.now()): void {
     const w = this.get(projectId, id);
-    if (!w || w.threadId !== threadId) throw new Error("No such wake-up in this conversation");
+    if (!w || (threadId !== null && w.threadId !== threadId)) throw new Error("No such wake-up in this conversation");
     if (w.state !== "pending") throw new Error(w.state === "fired" ? "That wake-up already fired" : `That wake-up already finished (${w.state})`);
     this.finish(projectId, id, "cancelled", SCHEDULE_WORDS(this.locale())("wakeupCancelled"), now);
   }
@@ -169,6 +181,10 @@ export class Wakeups {
 
   private finish(projectId: string, id: string, state: WakeupState, outcome: string, now: number, firedRunId: string | null = null): void {
     this.db(projectId).prepare("UPDATE plugin_schedules_wakeups SET state = ?, outcome = ?, ended_at = ?, fired_run_id = ? WHERE id = ?").run(state, outcome, now, firedRunId, id);
+    const w = this.get(projectId, id);
+    if (w) {
+      try { this.ctx.agent.postCard(projectId, w.threadId, this.card(w, now), "ai:automation"); } catch { /* the thread is gone */ }
+    }
     this.changed(projectId);
   }
 
@@ -232,6 +248,8 @@ export class Wakeups {
           const { projectId, run } = own("schedule_wakeup", inv);
           const wake = this.schedule(projectId, run.threadId, run.id, when, note);
           const w = SCHEDULE_WORDS(this.locale());
+          // in the run's own turn, so the block sits where the agent said it; no active run (a bare call) still posts it
+          try { this.ctx.agent.setCard(run.id, this.card(wake)); } catch { this.ctx.agent.postCard(projectId, run.threadId, this.card(wake), "ai:automation"); }
           return {
             id: wake.id,
             trigger: describe(wake.trigger, this.locale(), Date.now()),

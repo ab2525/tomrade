@@ -81,6 +81,7 @@ declare module "@tomradex/ipc" {
     "schedules.update": (projectId: string, id: string, input: ScheduleInput) => Schedule;
     "schedules.remove": (projectId: string, id: string) => void;
     "schedules.runs": (projectId: string, templateId: string, limit?: number) => TemplateRun[];
+    "schedules.cancelWakeup": (projectId: string, id: string) => void;
     "schedules.suggestions": () => Suggestion[];
     "schedules.addSuggestion": (projectId: string, suggestionId: string, withSchedule: boolean) => { template: Template; schedule: Schedule | null };
   }
@@ -253,6 +254,7 @@ export class Schedules extends Service {
       ctx.ipc.handle("schedules.update", (projectId, id, input) => s().updateSchedule(projectId, id, input));
       ctx.ipc.handle("schedules.remove", (projectId, id) => s().removeSchedule(projectId, id));
       ctx.ipc.handle("schedules.runs", (projectId, templateId, limit) => s().runs(projectId, templateId, limit));
+      ctx.ipc.handle("schedules.cancelWakeup", (projectId, id) => s().wakeups.cancel(projectId, null, id));
       ctx.ipc.handle("schedules.suggestions", () => s().suggestions());
       ctx.ipc.handle("schedules.addSuggestion", (projectId, suggestionId, withSchedule) => s().addSuggestion(projectId, suggestionId, withSchedule));
       ctx.on("schedules/changed", (projectId) => ctx.ipc.send("schedules.changed", projectId));

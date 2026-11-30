@@ -12,7 +12,7 @@ import { AgentMedia } from "../AgentMedia";
 import { ChecklistBlock, FindingBlock } from "../DoctorCards";
 import { ClaimCard, type ClaimOffer } from "./ClaimCard";
 import { looksLikeMarkdown } from "~/lib/markdownDetect";
-import { AgentMarkdown, CardBlock, ErrorBlock, linkify, MergeBlock, ProposalBlock, Question, RetryRow, RunFoot, RunMetrics, StartBatchBlock, StartBrief, StartOffer, Trace, type ProposalCard, type StartOfferCard } from "./blocks";
+import { AgentMarkdown, CardBlock, ErrorBlock, linkify, MergeBlock, ProposalBlock, Question, RetryRow, RunFoot, RunMetrics, StartBatchBlock, StartBrief, StartOffer, Trace, WakeupBlock, type ProposalCard, type StartOfferCard, type WakeupCard } from "./blocks";
 import type { MergeCard, StartBatchCard } from "@tomradex/code-link";
 import { mentionSignature } from "./links";
 import { RepoSetupBlock } from "./RepoSetupCard";
@@ -275,6 +275,8 @@ function RowBody({ m, onRetry, onRetryWith, onTroubleshoot, hint }: { m: ThreadM
       <StartBatchBlock card={(card?.data ?? b.data) as StartBatchCard} cardId={b.id} projectId={projectId} threadId={m.threadId} onOpenIssue={onOpenIssue} />
     ) : b.type === "card" && b.schema === "merge" ? (
       <MergeBlock card={(card?.data ?? b.data) as MergeCard} projectId={projectId} threadId={m.threadId} onOpenIssue={onOpenIssue} />
+    ) : b.type === "card" && b.schema === "wakeup" ? (
+      <WakeupBlock card={(card?.data ?? b.data) as WakeupCard} projectId={projectId} />
     ) : b.type === "card" && b.schema === "repo-setup" ? (
       <RepoSetupBlock projectId={projectId} data={b.data} />
     ) : b.type === "card" && b.schema === "backlog.proposal" ? (
