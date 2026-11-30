@@ -27,6 +27,14 @@ export class NotAModelFailure extends LlmError {
   }
 }
 
+/** A batched request has not landed by the caller's deadline; it lands later (llm/batchLanded) and asking again with `key` collects it. */
+export class BatchPending extends NotAModelFailure {
+  constructor(readonly key: string) {
+    super(`The batch request ${key} has not landed yet`);
+    this.name = "BatchPending";
+  }
+}
+
 /** The provider turned down its own web search (the model, the account or the endpoint); the caller searches another way. */
 export class NativeSearchRefused extends LlmError {
   constructor(message: string, cause?: unknown) {
