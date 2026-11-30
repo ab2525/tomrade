@@ -79,6 +79,26 @@ describe("notes over a project's files", { timeout: 60_000 }, () => {
     }
   });
 
+  it("matches any word, ranked, with folder filters and escaped operators", async () => {
+    const { ctx, project } = await boot();
+    const id = project.id;
+    try {
+      await ctx.files.write(id, "a/both.md", "alpha bravo together");
+      await ctx.files.write(id, "a/one.md", "alpha alone");
+      await ctx.files.write(id, "b/other.md", "bravo elsewhere");
+      const paths = async (query: string, extra: Record<string, unknown> = {}) =>
+        (await ctx.notes.search(id, { query, match: "any", ...extra })).hits.map((h) => h.path);
+      expect((await paths("alpha")).sort()).toEqual(["a/both.md", "a/one.md"]);
+      expect(await paths("alpha bravo zulu")).toHaveLength(3);
+      expect((await paths("alpha bravo zulu"))[0]).toBe("a/both.md");
+      expect((await ctx.notes.search(id, { query: "alpha bravo" })).hits.map((h) => h.path)).toEqual(["a/both.md"]);
+      expect(await paths("alpha bravo", { folder: "b" })).toEqual(["b/other.md"]);
+      expect(await paths('alpha AND NEAR* "bravo')).toEqual(expect.arrayContaining(["a/both.md", "a/one.md"]));
+    } finally {
+      await ctx.fiber.dispose();
+    }
+  });
+
   it("answers backlinks, outgoing links and unlinked mentions", async () => {
     const { ctx, project } = await boot();
     const id = project.id;
