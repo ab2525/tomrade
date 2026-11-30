@@ -29,11 +29,11 @@ export { GeminiModel, type GeminiConfig } from "./gemini.js";
 export { openRouterSignIn, type OpenRouterSignIn } from "./openrouter-auth.js";
 export { deepseekKey, deepseekProvider, type DeepSeekKey } from "./search/deepseek.js";
 export { kimiKey, kimiProvider, type KimiKey } from "./search/kimi.js";
-export type { ModelListResult, ModelProviderSpec, ModelProviderView, ModelWire, ProviderProfile, ProviderSignIn } from "./provider.js";
+export type { BatchApi, BatchOutcome, ModelListResult, ModelProviderSpec, ModelProviderView, ModelWire, ProviderProfile, ProviderSignIn } from "./provider.js";
 export type { KeptTest } from "./kept-tests.js";
 export { LlmError, MediaRefused, NativeMediaRefused, NativeSearchRefused, type LlmErrorResponse } from "./errors.js";
 export { OpenAiCompatible, type OpenAiConfig } from "./openai.js";
-export { AnthropicModel, type AnthropicConfig } from "./anthropic.js";
+export { AnthropicBatchApi, AnthropicModel, type AnthropicConfig } from "./anthropic.js";
 export type { ModelCapabilities } from "./capabilities.js";
 export { withPromptTools } from "./prompt-tools.js";
 export type { WorkerDelivery, WorkerDeliveryUsage, WorkerDuration, WorkerPurpose, WorkerPurposeUsage, WorkerSpend, WorkerUsage, WorkerUsageDay, WorkerUsageReport, WorkerUsageSummary, WorkerUsageTotals } from "./worker-usage.js";
@@ -626,7 +626,7 @@ export class Llm extends Service implements LlmService {
   modelProviders(): ModelProviderView[] {
     const locale = wordsLocale(this.words().locale);
     return this.ranked().map((k) => ({
-      id: k.id, title: k.title[locale], keyRequired: k.keyRequired, baseURL: k.baseURL, chat: k.chat, defaultInput: k.defaultInput, ...(k.wire ? { wire: k.wire } : {}), ...(signInOf(k) ? { signIn: signInOf(k)!.title[locale] } : {})
+      id: k.id, title: k.title[locale], keyRequired: k.keyRequired, baseURL: k.baseURL, chat: k.chat, defaultInput: k.defaultInput, batch: !!k.batch, ...(k.wire ? { wire: k.wire } : {}), ...(signInOf(k) ? { signIn: signInOf(k)!.title[locale] } : {})
     }));
   }
 

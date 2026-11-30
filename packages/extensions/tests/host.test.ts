@@ -380,7 +380,7 @@ describe("the extension host", () => {
     await fiber;
     await settle();
     expect(llm.providers()).toContainEqual(expect.objectContaining({ id: "demo", title: "Demo AI", provider: "demo", hint: "Demo's own models" }));
-    expect(llm.modelProviders()).toContainEqual({ id: "demo", title: "Demo AI", keyRequired: true, baseURL: { default: "https://api.demo.example/v1", editable: false }, chat: true, defaultInput: [], wire: "openai-completions", signIn: "Sign in with Demo" });
+    expect(llm.modelProviders()).toContainEqual({ id: "demo", title: "Demo AI", keyRequired: true, baseURL: { default: "https://api.demo.example/v1", editable: false }, chat: true, defaultInput: [], batch: false, wire: "openai-completions", signIn: "Sign in with Demo" });
     expect(await llm.listing({ provider: "demo", apiKey: "demo-key" })).toEqual({ ok: true, models: ["demo-small", "demo-large-2"], capabilities: {} });
     expect(await llm.listing({ provider: "demo", apiKey: "nope" })).toMatchObject({ ok: false, kind: "auth" });
 
