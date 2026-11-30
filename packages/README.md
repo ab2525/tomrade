@@ -50,7 +50,7 @@ Every package keeps `"private": true`, so `npm publish` from a source folder fai
 | `inbox-github` | GitHub issues as an inbox source. | — | github, inbox, items, repos |
 | `inbox-tomrade` | Feedback sent from the app as an inbox source, for Tomrade's maintainers. | — | contributions, inbox |
 | `inbox-triage` | The worker model proposes a kind, duplicate and reply for each new inbox entry. | — | agent-backlog, inbox, items, llm |
-| `schedules` | Routines: a ticket from a template, or a prompt to the assistant, on a cadence. | `schedules` | agent, boards, code-link, items, tools |
+| `schedules` | Routines: a ticket from a template, or a prompt to the assistant, on a cadence. Also wake-ups: an agent's one-shot return to its own conversation at a time. | `schedules` | agent, boards, code-link, items, tools |
 | `night-shift` | Auto run: the agent plans a batch of tickets on the dependency graph, then works through it by dependency, in terminal panes or background sessions, within limits on concurrency, time, spend and failures. A night shift is its time-limited kind. | `nightShift` | agent, code-link, contributions, dispatch, items, tools |
 | `takeover` | Reads a repository's unmerged branches, idle worktrees, GitHub issues and, with leave, local agent sessions into a draft backlog; only what a person ticks is written. | `takeover` | agent, agent-backlog, boards, code-link, git, github, inbox, inbox-github, items, llm, repos, settings |
 | `build-page` | The public build page: the roadmap and changelog a person ticked and a feedback link, previewed, then published as one static page to their own repository's GitHub Pages. | `buildPage` | github, inbox-github, items, projects, repos |

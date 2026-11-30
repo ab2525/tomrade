@@ -1,0 +1,189 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { expect, it } from "vitest";
+import { Settings } from "@tomradex/settings";
+import { fresh, settle } from "@tomradex/testkit";
+import { Tools, type ToolInvocation } from "@tomradex/tools";
+import { Agent } from "@tomradex/agent";
+import { Schedules } from "@tomradex/schedules";
+
+const T0 = new Date(2026, 10, 30, 10, 0).getTime();
+const MIN = 60_000;
+const HOUR = 60 * MIN;
+
+async function boot(language: "en" | "zh" = "en") {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tomrade-wakeups-"));
+  const f = await fresh({ plugins: [Tools, [Settings, { path: path.join(dir, "settings.json") }], Agent, [Schedules, { tickMs: 3_600_000 }]] });
+  await settle();
+  f.ctx.settings.set({ ...f.ctx.settings.get(), language });
+  const heard: string[] = [];
+  const gate = { release: null as (() => void) | null, hold: false };
+  f.ctx.agent.engine({ id: "echo", title: "Echo", author: "ai:test", available: async () => ({ ok: true }),
+    async turn(input) {
+      heard.push(input.input.kind === "text" ? input.input.text : "");
+      if (gate.hold) await new Promise<void>((resolve) => { gate.release = resolve; });
+      return { stop: "end" };
+    } });
+  const thread = f.ctx.agent.newThread(f.project.id, "echo");
+  const w = f.ctx.schedules.wakeups;
+  const inv = (threadId = thread.id, runId = "run-x"): ToolInvocation => ({
+    by: "ai:test",
+    projectId: f.project.id,
+    run: { id: runId, threadId, projectId: f.project.id, author: "ai:test", ledger: { all: () => [], find: () => undefined }, waivers: new Set(), scratch: new Map() }
+  });
+  const call = (name: string, args: unknown, i: ToolInvocation = inv()) => f.ctx.tools.get(name)!.execute(f.ctx.tools.get(name)!.input.parse(args), i) as any;
+  return { ...f, heard, gate, thread, w, inv, call };
+}
+
+it("fires one turn in the same thread when due, in the person's language, and not again", async () => {
+  for (const [language, prefix] of [["en", "Wake-up: it is 10:30."], ["zh", "唤醒：现在是 10:30。"]] as const) {
+    const t = await boot(language);
+    try {
+      const made = t.call("schedule_wakeup", { when: { afterMinutes: 30 }, note: "check the build" });
+      expect(made.pendingInThisConversation).toBe(1);
+      const id = made.id as string;
+      // the tool used the real clock; move its row to the test's
+      t.ctx.db.for(t.project.id).prepare("UPDATE plugin_schedules_wakeups SET due_at = ?, expires_at = ?, trigger_json = ? WHERE id = ?").run(T0 + 30 * MIN, T0 + 30 * MIN + 24 * HOUR, JSON.stringify({ kind: "time", dueAt: T0 + 30 * MIN }), id);
+      await t.ctx.schedules.tick(T0 + 29 * MIN);
+      expect(t.heard).toEqual([]);
+      await t.ctx.schedules.tick(T0 + 30 * MIN);
+      await settle();
+      await t.ctx.schedules.tick(T0 + 31 * MIN);
+      await settle();
+      expect(t.heard).toHaveLength(1);
+      expect(t.heard[0]!.startsWith(prefix)).toBe(true);
+      expect(t.heard[0]).toContain("check the build");
+      const row = t.w.get(t.project.id, id)!;
+      expect(row.state).toBe("fired");
+      expect(row.firedRunId).toBeTruthy();
+    } finally {
+      await t.ctx.fiber.dispose();
+    }
+  }
+});
+
+it("a re-send after a crash between send and the row update starts no second turn", async () => {
+  const t = await boot();
+  try {
+    const wake = t.w.schedule(t.project.id, t.thread.id, null, { afterMinutes: 5 }, "again", T0);
+    const text = "Wake-up: it is 10:05. You scheduled it to: again\nThis turn was started by your wake-up, not by the person. Carry on with what you said you would do; anything outward-facing still needs the person's yes.";
+    const { runId } = t.ctx.agent.send(t.project.id, t.thread.id, { kind: "text", text }, { requestId: `wakeup:${wake.id}`, source: { kind: "wakeup", wakeupId: wake.id } });
+    await settle();
+    await t.ctx.schedules.tick(T0 + 9 * MIN);
+    await settle();
+    expect(t.heard).toHaveLength(1);
+    expect(t.w.get(t.project.id, wake.id)).toMatchObject({ state: "fired", firedRunId: runId });
+  } finally {
+    await t.ctx.fiber.dispose();
+  }
+});
+
+it("waits while the thread is busy and fires once that run ends", async () => {
+  const t = await boot();
+  try {
+    t.gate.hold = true;
+    t.ctx.agent.send(t.project.id, t.thread.id, { kind: "text", text: "busy" });
+    await settle();
+    const wake = t.w.schedule(t.project.id, t.thread.id, null, { afterMinutes: 1 }, "later", T0);
+    await t.ctx.schedules.tick(T0 + 2 * MIN);
+    expect(t.w.get(t.project.id, wake.id)!.state).toBe("pending");
+    t.gate.hold = false;
+    t.gate.release!();
+    await settle();
+    await t.ctx.schedules.tick(T0 + 3 * MIN);
+    await settle();
+    expect(t.w.get(t.project.id, wake.id)!.state).toBe("fired");
+    expect(t.heard).toHaveLength(2);
+  } finally {
+    await t.ctx.fiber.dispose();
+  }
+});
+
+it("due while closed: fires within 24 hours, expires after", async () => {
+  const t = await boot();
+  try {
+    const soon = t.w.schedule(t.project.id, t.thread.id, null, { afterMinutes: 10 }, "soon", T0);
+    await t.ctx.schedules.tick(T0 + 20 * HOUR);
+    await settle();
+    expect(t.w.get(t.project.id, soon.id)!.state).toBe("fired");
+    const late = t.w.schedule(t.project.id, t.thread.id, null, { afterMinutes: 10 }, "late", T0);
+    await t.ctx.schedules.tick(T0 + 10 * MIN + 25 * HOUR);
+    expect(t.w.get(t.project.id, late.id)).toMatchObject({ state: "expired" });
+    expect(t.w.get(t.project.id, late.id)!.outcome).toContain("Gave up");
+    // finished rows go 7 days after they ended
+    await t.ctx.schedules.tick(T0 + 10 * MIN + 25 * HOUR + 8 * 24 * HOUR);
+    expect(t.w.get(t.project.id, late.id)).toBeNull();
+  } finally {
+    await t.ctx.fiber.dispose();
+  }
+});
+
+it("refuses a 4th in a thread, the 21st in a project, depth 3, bad times, and a call outside a run", async () => {
+  const t = await boot();
+  try {
+    const when = { afterMinutes: 60 };
+    for (let i = 0; i < 3; i++) t.call("schedule_wakeup", { when, note: "n" });
+    expect(() => t.call("schedule_wakeup", { when, note: "n" })).toThrow(/already has 3 pending wake-ups \(/);
+    expect(() => t.call("schedule_wakeup", { when: { afterMinutes: 0 }, note: "n" })).toThrow();
+    expect(() => t.call("schedule_wakeup", { when: { at: new Date(Date.now() + 30_000).toISOString() }, note: "n" })).toThrow(/at least 1 minute/);
+    expect(() => t.call("schedule_wakeup", { when: { at: new Date(Date.now() + 73 * HOUR).toISOString() }, note: "n" })).toThrow(/at most 72 hours/);
+    expect(() => t.call("schedule_wakeup", { when: { at: "tomorrow" }, note: "n" })).toThrow(/HH:MM/);
+    expect(t.call("schedule_wakeup", { when: { at: new Date(Date.now() + 2 * HOUR).toISOString() }, note: "iso" }, t.inv(t.ctx.agent.newThread(t.project.id, "echo").id)).dueAt).toBeGreaterThan(Date.now());
+    expect(() => t.call("schedule_wakeup", { when, note: "n" }, { by: "ai:test", projectId: t.project.id })).toThrow("only a conversation in Tomrade can schedule a wake-up");
+
+    for (let i = 0; i < 20 - 4; i++) t.call("schedule_wakeup", { when, note: "n" }, t.inv(t.ctx.agent.newThread(t.project.id, "echo").id));
+    expect(() => t.call("schedule_wakeup", { when, note: "n" }, t.inv(t.ctx.agent.newThread(t.project.id, "echo").id))).toThrow(/project already has 20/);
+
+    // a chain: each wake-up's turn schedules the next
+    const c = await boot();
+    try {
+      let run = "r0";
+      for (let d = 0; d < 3; d++) {
+        const made = c.w.schedule(c.project.id, c.thread.id, run, { afterMinutes: 5 }, "chain", T0);
+        run = `r${d + 1}`;
+        c.ctx.db.for(c.project.id).prepare("UPDATE plugin_schedules_wakeups SET fired_run_id = ?, state = 'fired', ended_at = ? WHERE id = ?").run(run, T0, made.id);
+      }
+      expect(() => c.w.schedule(c.project.id, c.thread.id, run, { afterMinutes: 5 }, "chain", T0)).toThrow(/chain/);
+      expect(c.w.schedule(c.project.id, c.thread.id, "someone-typed", { afterMinutes: 5 }, "fresh", T0).depth).toBe(0);
+    } finally {
+      await c.ctx.fiber.dispose();
+    }
+  } finally {
+    await t.ctx.fiber.dispose();
+  }
+});
+
+it("lists and cancels only the caller's thread", async () => {
+  const t = await boot();
+  try {
+    const other = t.ctx.agent.newThread(t.project.id, "echo");
+    const mine = t.call("schedule_wakeup", { when: { afterMinutes: 10 }, note: "mine" });
+    const theirs = t.call("schedule_wakeup", { when: { afterMinutes: 10 }, note: "theirs" }, t.inv(other.id));
+    expect(t.call("list_wakeups", {}).map((x: any) => x.id)).toEqual([mine.id]);
+    expect(() => t.call("cancel_wakeup", { id: theirs.id })).toThrow(/No such wake-up/);
+    expect(t.call("cancel_wakeup", { id: mine.id })).toEqual({ cancelled: true });
+    expect(() => t.call("cancel_wakeup", { id: mine.id })).toThrow(/already finished/);
+    expect(t.call("list_wakeups", {})[0]).toMatchObject({ id: mine.id, state: "cancelled", outcome: "Cancelled" });
+  } finally {
+    await t.ctx.fiber.dispose();
+  }
+});
+
+it("deleting the thread deletes its wake-ups; an archived thread's ends failed", async () => {
+  const t = await boot();
+  try {
+    const gone = t.ctx.agent.newThread(t.project.id, "echo");
+    const a = t.w.schedule(t.project.id, gone.id, null, { afterMinutes: 5 }, "x", T0);
+    t.ctx.agent.deleteThread(t.project.id, gone.id);
+    expect(t.w.get(t.project.id, a.id)).toBeNull();
+    const b = t.w.schedule(t.project.id, t.thread.id, null, { afterMinutes: 5 }, "y", T0);
+    t.ctx.agent.archiveThread(t.project.id, t.thread.id);
+    await t.ctx.schedules.tick(T0 + 6 * MIN);
+    expect(t.w.get(t.project.id, b.id)).toMatchObject({ state: "failed" });
+    expect(t.w.get(t.project.id, b.id)!.outcome).toMatch(/^Could not wake this conversation: /);
+    expect(t.heard).toEqual([]);
+  } finally {
+    await t.ctx.fiber.dispose();
+  }
+});
