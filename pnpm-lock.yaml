@@ -2159,6 +2159,12 @@ importers:
       '@tomradex/domain':
         specifier: workspace:*
         version: link:../domain
+      '@tomradex/notes':
+        specifier: workspace:*
+        version: link:../notes
+      '@tomradex/settings':
+        specifier: workspace:*
+        version: link:../settings
       '@tomradex/tools':
         specifier: workspace:*
         version: link:../tools

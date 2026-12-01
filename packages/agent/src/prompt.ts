@@ -237,6 +237,7 @@ function promptSectionsOf(input: TurnInput, io: TurnIO, opts: { playbooks?: bool
   else if (input.purpose === "backlog") stable("No project brief is recorded yet: nothing is known about what the code already does until you read it.");
   // An engine that carries the index in its session prompt asks for it to be left out here, so it is not paid for twice.
   if (input.filesIndex && opts.filesIndex !== false) volatile(input.filesIndex.markdown);
+  if (input.recall) volatile(input.recall);
   for (const card of input.cards) volatile(`Card "${card.title}" (${card.id}):\n` + clip(JSON.stringify(card.data), 3000));
   if (input.pending) {
     volatile(
