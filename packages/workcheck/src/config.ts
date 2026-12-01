@@ -15,3 +15,12 @@ export const WorkcheckConfig = z.object({
   staleDays: z.number().int().min(1).max(30).default(3)
 });
 export type WorkcheckConfig = z.output<typeof WorkcheckConfig>;
+
+export const WorkcheckPluginConfig = z.preprocess(
+  (value) => value ?? {},
+  z.object({
+    /** How often due workchecks are looked for. */
+    tickMs: z.number().int().min(50).default(30_000)
+  })
+);
+export type WorkcheckPluginConfig = z.output<typeof WorkcheckPluginConfig>;
