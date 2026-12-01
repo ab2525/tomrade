@@ -3,7 +3,7 @@ import { z } from "zod";
 const id = z.string().min(1).max(256);
 
 /** What reaches a conversation besides its own turns. */
-const NOTIFY_KINDS = ["tickets", "code", "presence", "routines", "attention"] as const;
+const NOTIFY_KINDS = ["tickets", "code", "presence", "routines", "attention", "workcheck"] as const;
 export type ImNotifyKind = typeof NOTIFY_KINDS[number];
 /** A route's own choices, before the shared ones applied; older settings stored every kind. */
 const LEGACY_NOTIFY: Partial<Record<string, boolean>> = { tickets: true, code: true, routines: false, attention: true };
@@ -46,7 +46,9 @@ export const ImSettings = z.preprocess(value => kinds(upgrade(value)), z.object(
     /** Scheduled templates as they run. */
     routines: z.boolean().default(false),
     /** Questions, approvals and failures that wait on the person while they are away. */
-    attention: z.boolean().default(true)
+    attention: z.boolean().default(true),
+    /** Workcheck roundups in each paired person's direct chat; groups never receive them. */
+    workcheck: z.boolean().default(true)
   }).prefault({}),
   routes: z.array(z.object({
     id, connectionId: id, tenantId: id, conversationId: id,

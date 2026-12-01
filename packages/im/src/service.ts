@@ -87,6 +87,8 @@ export interface ImAnnouncement {
   key: string;
   title: string;
   body: string;
+  /** Which switch gates it; `attention` when left out. */
+  kind?: ImNotifyKind;
 }
 /** A yes or no only the person can give: `answer` runs on their press, and says what came of it. */
 export interface ImConfirm extends ImAnnouncement {
@@ -244,7 +246,7 @@ export class Im extends Service {
   private sweptAt = 0;
   private stopped = false;
   private readonly confirms = new Map<string, ImConfirm>();
-  private settings: ImSettings = { connections: [], identities: [], routes: [], notify: { tickets: true, code: true, presence: false, routines: false, attention: true } };
+  private settings: ImSettings = { connections: [], identities: [], routes: [], notify: { tickets: true, code: true, presence: false, routines: false, attention: true, workcheck: true } };
   /** Connections that have said "online" since this start. */
   private readonly announced = new Set<string>();
   private ignored: ImIgnoredView[] = [];
@@ -1432,7 +1434,7 @@ export class Im extends Service {
     let reached = false;
     for (const { connectionId, actorId } of this.settings.identities) {
       const dm = this.directChat(connectionId, actorId);
-      if (!dm || !this.notifies(dm, "attention")) continue;
+      if (!dm || !this.notifies(dm, n.kind ?? "attention")) continue;
       this.enqueue(dm, `announce:${dm.id}:${n.key}`, { text: `**${n.title}**${n.body ? `\n${n.body}` : ""}` }, { anchor: null });
       reached = true;
     }
