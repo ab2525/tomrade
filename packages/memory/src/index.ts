@@ -7,6 +7,7 @@ import { applyRecall } from "./recall.js";
 import { MEMORY_SECTION } from "./settings.js";
 import { DISTILL_PLAYBOOK } from "./distill.js";
 import { registerSetup } from "./setup.js";
+import { JOBS_MIGRATION, JOBS_TABLE, registerBatchDistill } from "./batch.js";
 import { defineTool, requireProjectId, type ToolInvocation } from "@tomradex/tools";
 
 export { MEMORY_WORDS } from "./words.js";
@@ -22,9 +23,10 @@ const MIGRATIONS = [
   {
     version: 1,
     up: "CREATE TABLE IF NOT EXISTS plugin_memory_watermarks (thread_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, seq INTEGER NOT NULL, at INTEGER NOT NULL)"
-  }
+  },
+  JOBS_MIGRATION
 ];
-const TABLES = { plugin_memory_watermarks: { project: "project_id", export: { order: "thread_id", private: true } } } as const;
+const TABLES = { plugin_memory_watermarks: { project: "project_id", export: { order: "thread_id", private: true } }, ...JOBS_TABLE } as const;
 
 const PAGE = 200;
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
@@ -151,6 +153,24 @@ export default {
         const { previous } = result as { previous: number | null };
         if (previous === null) db(projectId).prepare("DELETE FROM plugin_memory_watermarks WHERE thread_id = ?").run(args.id);
         else db(projectId).prepare("UPDATE plugin_memory_watermarks SET seq = ? WHERE thread_id = ?").run(previous, args.id);
+      }
+    }));
+
+    const batch = registerBatchDistill(ctx, { reader, db, find, watermark });
+    ctx.tools.register(defineTool({
+      name: "distill_memory_batch",
+      kit: "memory",
+      title: "Distill memory through the Batch API",
+      mcp: "run",
+      description:
+        "Sends every undistilled free conversation through the Batch API, one request each at half price; Tomrade writes the notes when each answer lands, so nothing more is needed here. " +
+        "Answers `batched: false` when the Memory setting is off or the worker cannot batch: then distill by hand, as the playbook says.",
+      input: z.object({}),
+      execute: async (_args, inv) => {
+        const projectId = requireProjectId("distill_memory_batch", undefined, inv);
+        if (!(await batch.batching())) return { batched: false, note: "Batching is off for memory or for the worker profile. Distill the conversations yourself, following the playbook." };
+        const conversations = await batch.distillAll(projectId, inv.run?.threadId);
+        return { batched: true, conversations, note: "Notes are written when each batch lands. End the session now." };
       }
     }));
 
