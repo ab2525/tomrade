@@ -185,9 +185,15 @@ export function gather(home: Context, projectId: string, state: State, config: W
     add(candidates.map((c) => ({ id: `candidate:${c.itemId}`, section: "candidate" as const, itemId: c.itemId, key: c.key, title: c.title, data: { priority: c.priority, labels: c.labels, workType: c.workType, body: c.body } })));
   }
 
+  // Round-robin so a busy section cannot push the others out of the cap; each section is already newest first.
+  const keep = new Set<Omit<Fact, "new">>();
+  for (let r = 0; keep.size < MAX_FACTS && sections.some((s) => r < s.length); r++) {
+    for (const s of sections) if (r < s.length && keep.size < MAX_FACTS) keep.add(s[r]!);
+  }
   const facts = sections
     .flat()
-    .slice(0, MAX_FACTS)
+    .filter((f) => keep.has(f))
     .map((f) => ({ ...f, new: !state.seen.includes(f.id) }));
-  return { project: projectId, asOf: now, seq, facts, candidates, blocked };
+  const shown = new Set(facts.map((f) => f.id));
+  return { project: projectId, asOf: now, seq, facts, candidates: candidates.filter((c) => shown.has(`candidate:${c.itemId}`)), blocked };
 }
