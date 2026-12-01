@@ -69,7 +69,7 @@ describe("IM settings without JSON", () => {
       { ...base, id: "b", conversationId: "b", notify: { tickets: false, code: true, routines: true, attention: true, presence: false } }
     ] };
     const im = ImSettings.parse(old);
-    expect(im.notify).toEqual({ tickets: true, code: true, presence: true, routines: false, attention: true });
+    expect(im.notify).toEqual({ tickets: true, code: true, presence: true, routines: false, attention: true, workcheck: true });
     expect(im.routes[0].notify).toBeUndefined();
     expect(im.routes[1].notify).toEqual({ tickets: false, routines: true, presence: false });
     expect(im).not.toHaveProperty("announcePresence");
