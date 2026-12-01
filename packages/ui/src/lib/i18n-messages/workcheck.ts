@@ -29,6 +29,12 @@ export const workcheck = {
     lastSilent: "{{time}}: nothing worth a message",
     lastQuiet: "{{time}}: quiet hours",
     lastFailed: "{{time}}: failed: {{detail}}",
+    delivery: "Delivery",
+    deliveryBatch: "Batch API when available (half price, may take up to an hour)",
+    deliveryStandard: "Standard",
+    batchPrivacy: "Through the Batch API, Anthropic keeps the request and the answer for up to 29 days, and batches are not eligible for Zero Data Retention.",
+    lastPending: "{{time}}: waiting on the Batch API",
+    lastDropped: "{{time}}: the answer came more than one cadence late and was dropped",
     next: "Next check {{time}}"
   },
   zh: {
@@ -60,6 +66,12 @@ export const workcheck = {
     lastSilent: "{{time}}：没有值得发送的内容",
     lastQuiet: "{{time}}：免打扰时段",
     lastFailed: "{{time}}：失败：{{detail}}",
+    delivery: "发送方式",
+    deliveryBatch: "可用时使用 Batch API（半价，最长可能需要一小时）",
+    deliveryStandard: "标准",
+    batchPrivacy: "通过 Batch API 时，Anthropic 会保存请求和回答最多 29 天，且批处理不适用零数据保留（ZDR）。",
+    lastPending: "{{time}}：等待 Batch API 返回",
+    lastDropped: "{{time}}：回答晚到超过一个周期，已丢弃",
     next: "下次检查 {{time}}"
   }
 };

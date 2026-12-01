@@ -122,4 +122,7 @@ When a workcheck is turned on for a project, then once per check that finds
 something new, that project's ticket keys, titles, statuses, open question text
 and excerpts of the tickets it might propose are sent to your worker model. A
 check with nothing new sends nothing. Tomrade stores no answer: only the last
-outcome of the check is kept, on this computer.
+outcome of the check is kept, on this computer. With delivery set to Batch (the
+default) and an Anthropic API-key worker with batch on, the check goes through
+the Batch API: Anthropic keeps the request and answer for up to 29 days, and
+batches are not eligible for Zero Data Retention.

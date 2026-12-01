@@ -13,7 +13,9 @@ const LAST: Record<string, MessageKey> = {
   "nothing-new": "workcheck.lastNothingNew",
   silent: "workcheck.lastSilent",
   quiet: "workcheck.lastQuiet",
-  failed: "workcheck.lastFailed"
+  failed: "workcheck.lastFailed",
+  pending: "workcheck.lastPending",
+  dropped: "workcheck.lastDropped"
 };
 const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
 
@@ -135,6 +137,14 @@ export function WorkcheckCard({ projectId }: { projectId: string }) {
           }}
         />
       </div>
+      <div className="field row">
+        <label htmlFor="wcDelivery">{t("workcheck.delivery")}</label>
+        <select id="wcDelivery" className="select" value={c.delivery} onChange={(e) => save({ delivery: e.target.value as WorkcheckConfig["delivery"] })}>
+          <option value="batch">{t("workcheck.deliveryBatch")}</option>
+          <option value="standard">{t("workcheck.deliveryStandard")}</option>
+        </select>
+      </div>
+      {c.delivery === "batch" && <p className="meta-txt dense">{t("workcheck.batchPrivacy")}</p>}
       <p className="meta-txt dense">{t("workcheck.skipRule")}</p>
       <div className="row">
         <button type="button" className="btn btn-secondary" data-testid="workcheck-run" disabled={run.isPending} onClick={() => run.mutate(undefined, { onError: (err) => toast(errorSpec(err)) })}>

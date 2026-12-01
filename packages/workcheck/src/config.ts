@@ -12,7 +12,8 @@ export const WorkcheckConfig = z.object({
   minPriority: z.number().int().min(0).max(4).default(0),
   // any of; empty means no filter
   labels: z.array(z.string().trim().min(1).max(40)).max(10).default([]),
-  staleDays: z.number().int().min(1).max(30).default(3)
+  staleDays: z.number().int().min(1).max(30).default(3),
+  delivery: z.enum(["batch", "standard"]).default("batch")
 });
 export type WorkcheckConfig = z.output<typeof WorkcheckConfig>;
 
