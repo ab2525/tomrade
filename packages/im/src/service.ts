@@ -90,6 +90,13 @@ export interface ImAnnouncement {
   /** Which switch gates it; `attention` when left out. */
   kind?: ImNotifyKind;
 }
+/** A roundup that proposes up to three tickets, each with Start and Not now; the buttons carry what they need, so they outlive a restart. */
+export interface ImProposal {
+  key: string; projectId: string; kind: ImNotifyKind;
+  title: string; body: string;
+  tickets: { itemId: string; key: string; status: string }[];
+  expiresAt: number;
+}
 /** A yes or no only the person can give: `answer` runs on their press, and says what came of it. */
 export interface ImConfirm extends ImAnnouncement {
   yes: string;
@@ -139,7 +146,7 @@ interface CheckoutGated { itemId: string; key: string; remote?: string; repo?: {
 /** What a checkout offer's button carries: the start to make once the repository has its folder. */
 interface CheckoutFix { draft: Omit<StartDraft, "card">; remote: string; repoId: string; offer: string; use?: string }
 /** A ticket as a start needs it. */
-interface Startable { id: string; key: string; title: string; status: string; kind: string; workType: string; playbookId: string | null }
+interface Startable { id: string; key: string; blockedBy: string[]; title: string; status: string; kind: string; workType: string; playbookId: string | null }
 /** What a gate means, in the person's language; where the word is empty, the gate's own message. */
 const GATE: Partial<Record<string, ImPlainWord>> = {
   locked: "gateLocked", workstream: "gateWorkstream", checkout: "gateCheckout",
@@ -180,6 +187,8 @@ declare module "cordis" {
     "codeLink/changed"(projectId: string, session?: "doing" | "moved"): void;
     /** Emitted by schedules, when it is loaded. */
     "schedules/ran"(projectId: string, run: RoutineRun, name: string): void;
+    /** A person pressed Not now on a proposed ticket; `offerKey` names the roundup. */
+    "im/proposalDeclined"(projectId: string, itemId: string, offerKey: string): void;
   }
 }
 declare module "@tomradex/ipc" {
@@ -1441,6 +1450,25 @@ export class Im extends Service {
     return reached;
   }
 
+  /** Puts a roundup of proposed tickets to each paired person in their direct chat, never in a group. True when it reached someone. */
+  propose(n: ImProposal): boolean {
+    let reached = false;
+    for (const { connectionId, actorId } of this.settings.identities) {
+      const dm = this.directChat(connectionId, actorId);
+      if (!dm || !this.notifies(dm, n.kind)) continue;
+      const actions = n.tickets.slice(0, 3).flatMap(t => {
+        const value = JSON.stringify({ projectId: n.projectId, itemId: t.itemId, key: t.key, status: t.status, expiresAt: n.expiresAt, offer: n.key });
+        return [
+          { label: this.w("pickStart", { key: t.key }), token: this.offerValue(dm, "pick-start", actorId, value), style: "primary" as const },
+          { label: this.w("pickSkip"), token: this.offerValue(dm, "pick-skip", actorId, value) }
+        ];
+      });
+      this.enqueue(dm, `propose:${dm.id}:${n.key}`, { text: `**${n.title}**\n${n.body}`, actions }, { anchor: null });
+      reached = true;
+    }
+    return reached;
+  }
+
   /** A waiting question of another conversation, answerable from here by the person it was sent to. */
   private remoteQuestion(dm: Binding, projectId: string, threadId: string, pending: PendingView, actorId: string, head: string): ImContent {
     const issue = (value: string | null) => {
@@ -1802,6 +1830,28 @@ export class Im extends Service {
       this.settleDelivery(b, submissionId, verdict === "accept" ? this.w("acceptedBy", { who: shown })
         : this.w("changesBy", { who: shown, said }));
       this.accept(row);
+      return;
+    }
+    if (kind === "pick-start" || kind === "pick-skip") {
+      const p = JSON.parse(value) as { projectId: string; itemId: string; key: string; status: string; expiresAt: number; offer: string };
+      // The other button of this ticket in this roundup is spent too.
+      this.store.run("UPDATE plugin_im_actions SET retired = 1 WHERE binding_id = ? AND question_id IN ('cmd:pick-start','cmd:pick-skip') AND value_json LIKE ?", b.id, `%${p.itemId}%${p.offer}%`);
+      if (kind === "pick-skip") {
+        done(this.w("proposalSnoozed", { key: p.key }));
+        this.home.emit("im/proposalDeclined", p.projectId, p.itemId, p.offer);
+        return;
+      }
+      if (p.expiresAt < Date.now()) {
+        done(this.w("proposalExpired", { key: p.key, time: new Date(p.expiresAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false }) }));
+        return;
+      }
+      const item = this.code() ? this.startable(p.projectId, p.itemId) : null;
+      const items = contract(this.home, "items");
+      const open = item ? item.blockedBy.map(id => items?.get(p.projectId, id)).filter(x => x && x.status !== "done" && x.status !== "cancelled").map(x => x!.key) : [];
+      const stale = !item ? this.w("staleGone") : item.status !== p.status ? this.w("staleStatus", { status: statusText(this.w, item.status) })
+        : open.length ? this.w("staleBlocked", { on: open.join(", ") }) : this.code()?.summary(p.projectId, item.id).session ? this.w("staleClaimed") : null;
+      if (!item || stale) { done(this.w("proposalStale", { key: p.key, reason: stale ?? "" })); return; }
+      await this.startNow(b, row, actorId, await this.draftFor(item, `start:${b.id}:${item.id}:${row.id}`), reply);
       return;
     }
     if (kind === "follow") { this.follow(b, row, actorId, value, reply); return; }
