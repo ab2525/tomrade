@@ -1,9 +1,22 @@
 import { Context, Service } from "cordis";
+import { languageName } from "@tomradex/domain";
 import type {} from "@tomradex/db";
+import type {} from "@tomradex/im";
+import type {} from "@tomradex/llm";
+import type {} from "@tomradex/projects";
 import type {} from "@tomradex/items";
 import type {} from "@tomradex/oplog";
 import type {} from "@tomradex/settings";
+import { gather, hasNews } from "./digest.js";
+import { WORKCHECK_SYSTEM, workcheckUser } from "./prompt.js";
+import { countOf, render } from "./render.js";
+import { WorkcheckResult, validate } from "./result.js";
 import { WorkcheckState } from "./state.js";
+import { WORKCHECK_WORDS } from "./words.js";
+
+const errorMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+const PROPOSAL_MS = 30 * 60_000;
+export type CheckTrigger = "schedule" | "catch-up" | "manual";
 
 declare module "cordis" {
   interface Context {
@@ -14,13 +27,53 @@ declare module "cordis" {
 /** The part of a workcheck that needs no model: its state and the digest. Nothing here runs on its own yet. */
 export class Workcheck extends Service {
   static provide = "workcheck";
-  static inject = ["db", "items", "oplog", "settings"];
+  static inject = ["db", "items", "oplog", "settings", "llm"];
 
   readonly store: WorkcheckState;
+  private readonly running = new Set<string>();
 
   constructor(ctx: Context) {
     super(ctx, "workcheck");
     this.store = new WorkcheckState(ctx);
+    ctx.on("im/proposalDeclined", (projectId, itemId) => {
+      const item = ctx.items.get(projectId, itemId);
+      if (item) this.store.snooze(projectId, itemId, item.version);
+    });
+  }
+
+  /** One check: gather, and only when something is new ask the worker once, then tell IM. The only writes are workcheck's own tables. */
+  async check(projectId: string, _trigger: CheckTrigger, now = Date.now()): Promise<void> {
+    if (this.running.has(projectId)) return;
+    this.running.add(projectId);
+    try {
+      const state = this.store.state(projectId);
+      const digest = gather(this.ctx, projectId, state, state.config, now);
+      if (!hasNews(digest)) return this.store.record(projectId, { at: now, outcome: "nothing-new", detail: null });
+      const locale = this.ctx.settings.locale();
+      let result: WorkcheckResult;
+      try {
+        result = await this.ctx.llm.completeJson(WorkcheckResult, { system: WORKCHECK_SYSTEM, user: workcheckUser(digest, state.config, languageName(locale)), purpose: "workcheck", maxTokens: 1500, timeoutMs: 120_000 });
+      } catch (error) {
+        this.store.record(projectId, { at: now, outcome: "failed", detail: errorMessage(error) });
+        this.ctx.logger("workcheck").warn(`the check of ${projectId} failed: ${errorMessage(error)}`);
+        return;
+      }
+      const settled = { seq: digest.seq, seen: digest.facts.map((f) => f.id), blocked: digest.blocked, at: now };
+      const kept = validate(result, digest, state.config);
+      if (result.silent || (!kept.sections.length && !kept.proposals.length)) return this.store.settle(projectId, { ...settled, outcome: "silent", detail: null });
+      const { title, body } = render(kept, { ...digest, project: this.ctx.get("projects")?.get(projectId)?.name ?? projectId }, locale);
+      const im = this.ctx.get("im");
+      const key = `workcheck:${projectId}:${digest.asOf}`;
+      if (kept.proposals.length) {
+        const byId = new Map(digest.candidates.map((c) => [c.itemId, c]));
+        const tickets = kept.proposals.map((p) => ({ itemId: p.itemId, key: byId.get(p.itemId)!.key, status: this.ctx.items.get(projectId, p.itemId)?.status ?? "todo" }));
+        im?.propose({ key, projectId, kind: "workcheck", title, body, tickets, expiresAt: now + PROPOSAL_MS });
+      } else im?.announce({ key, title, body, kind: "workcheck" });
+      const n = countOf(kept);
+      this.store.settle(projectId, { ...settled, outcome: "sent", detail: WORKCHECK_WORDS("en")(n === 1 ? "countOne" : "countMany", { n }) });
+    } finally {
+      this.running.delete(projectId);
+    }
   }
 
   [Service.init]() {

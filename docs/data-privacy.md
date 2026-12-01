@@ -115,3 +115,11 @@ Tomrade keeps each batched answer in hub.db (`plugin_llm_batches`) for up to 7
 days after it lands, so it can be collected after a restart; prompts are not
 kept. Anthropic stores batch results for 29 days, and batches are not eligible
 for Zero Data Retention.
+
+## Workcheck
+
+When a workcheck is turned on for a project, then once per check that finds
+something new, that project's ticket keys, titles, statuses, open question text
+and excerpts of the tickets it might propose are sent to your worker model. A
+check with nothing new sends nothing. Tomrade stores no answer: only the last
+outcome of the check is kept, on this computer.

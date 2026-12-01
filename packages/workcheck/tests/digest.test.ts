@@ -15,8 +15,15 @@ class FakeNightShift extends Service {
   }
 }
 
+class NoLlm extends Service {
+  static provide = "llm";
+  constructor(ctx: Context) {
+    super(ctx, "llm");
+  }
+}
+
 async function boot(withRules = false) {
-  const f = await fresh({ plugins: [[Settings, { path: path.join(fs.mkdtempSync(path.join(os.tmpdir(), "tomrade-workcheck-")), "settings.json") }], ...(withRules ? [FakeNightShift] : []), Workcheck] });
+  const f = await fresh({ plugins: [[Settings, { path: path.join(fs.mkdtempSync(path.join(os.tmpdir(), "tomrade-workcheck-")), "settings.json") }], NoLlm, ...(withRules ? [FakeNightShift] : []), Workcheck] });
   await ready();
   const p = f.project.id;
   const board = f.boards.list(p)[0]!.id;
