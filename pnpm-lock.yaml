@@ -3388,6 +3388,9 @@ importers:
       '@tomradex/web-search':
         specifier: workspace:*
         version: link:../web-search
+      '@tomradex/workcheck':
+        specifier: workspace:*
+        version: link:../workcheck
       '@types/react':
         specifier: ^19.2.0
         version: 19.2.18
@@ -3526,6 +3529,9 @@ importers:
       '@tomradex/inbox':
         specifier: workspace:*
         version: link:../inbox
+      '@tomradex/ipc':
+        specifier: workspace:*
+        version: link:../ipc
       '@tomradex/items':
         specifier: workspace:*
         version: link:../items

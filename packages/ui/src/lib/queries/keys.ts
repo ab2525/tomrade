@@ -239,6 +239,10 @@ export const keys = {
     suggestions: (locale: string) => ["schedules", "suggestions", locale] as const
   },
 
+  workcheck: {
+    one: (projectId: string) => ["workcheck", projectId] as const
+  },
+
   takeover: {
     offer: (projectId: string) => ["takeover", projectId, "offer"] as const
   },
