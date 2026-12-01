@@ -96,6 +96,7 @@ async function boot() {
   world.ctx.plugin(sdk(definePlugin({ inject: ["im"], async apply(ctx) { await ctx.im.register(adapter); } }), { id: "test/im", namespace: "test", origin: "extension" }));
   const route = { connectionId: "bot", tenantId: "team", projectId: world.project.id, engine: "test", allowedActors: ["owner", "mate"] };
   world.ctx.settings.set({ ...world.ctx.settings.get(), im: ImSettings.parse({ connections: [{ id: "bot", adapterId: "test_im" }],
+    identities: [{ connectionId: "bot", tenantId: "team", actorId: "owner", pairedAt: 1 }],
     routes: [{ ...route, id: "dm", conversationId: "chat" }, { ...route, id: "group", conversationId: "room", allowGroups: true, groupActivation: "all" }] }) });
   await expect.poll(() => ios.has("bot")).toBe(true);
   const item = world.ctx.items.create({ projectId: world.project.id, boardId: world.board.id, title: "Fix the login page", workType: "coding", status: "todo", by: "human" });
@@ -459,5 +460,85 @@ describe("starting a ticket from IM", () => {
     await w.receive(act("go", confirm.content.actions![0].token, undefined, { group: true }));
     await w.said(/^Started/);
     expect(w.code.starts).toHaveLength(1);
+  });
+});
+
+describe("a roundup that proposes tickets", () => {
+  const roundup = (w: Awaited<ReturnType<typeof boot>>, extra: Partial<Parameters<typeof w.ctx.im.propose>[0]> = {}) => w.ctx.im.propose({
+    key: "wc1", projectId: w.project.id, kind: "workcheck", title: "Workcheck", body: "Worth starting", expiresAt: Date.now() + 60_000,
+    tickets: [{ itemId: w.item.id, key: w.item.key, status: w.item.status }], ...extra });
+  const pressed = async (w: Awaited<ReturnType<typeof boot>>, label: RegExp) => {
+    await w.receive(say("hi", "hello"));
+    await w.said(/^re:hello$/);
+    expect(roundup(w)).toBe(true);
+    const card = await w.said(/^\*\*Workcheck\*\*\nWorth starting$/);
+    const button = (l: RegExp) => card.content.actions!.find(a => l.test(a.label))!;
+    return { card, button, press: (id: string, l = label) => w.receive(act(id, button(l).token)) };
+  };
+
+  it("reaches only a direct chat that has workcheck on, never a group, and the other kind's switch", async () => {
+    const w = await boot();
+    await w.receive(say("hi", "hello"));
+    await w.said(/^re:hello$/);
+    await w.receive(say("g", "hello all", { group: true }));
+    await w.said(/^re:hello all$/);
+    const before = w.delivered.filter(d => d.address.conversationId === "room").length;
+    expect(roundup(w)).toBe(true);
+    const card = await w.said(/^\*\*Workcheck\*\*/);
+    expect(card.address.conversationId).toBe("chat");
+    expect(card.content.actions!.map(a => a.label)).toEqual([`Start ${w.item.key}`, "Not now"]);
+    expect(w.delivered.filter(d => d.address.conversationId === "room")).toHaveLength(before);
+    w.ctx.settings.set({ ...w.ctx.settings.get(), im: { ...w.ctx.settings.get().im!, notify: { ...w.ctx.settings.get().im!.notify, workcheck: false } } });
+    expect(w.ctx.im.propose({ key: "wc2", projectId: w.project.id, kind: "workcheck", title: "T", body: "B", tickets: [], expiresAt: Date.now() + 1 })).toBe(false);
+  });
+
+  it("starts the ticket as /start would on Start, and a second press of either button is spent", async () => {
+    const w = await boot();
+    const { press } = await pressed(w, /^Start /);
+    await press("go");
+    await w.said(/^Started .* with Test\./);
+    expect(w.code.starts).toEqual([{ mode: "run", engine: "test", options: { model: "deep" }, permissionMode: "auto",
+      source: { connection: "bot", tenant: "team", conversation: "chat", actor: "owner" } }]);
+    await w.follow();
+    await press("again");
+    await press("skip", /^Not now$/);
+    await new Promise(r => setTimeout(r, 200));
+    expect(w.code.starts).toHaveLength(1);
+  });
+
+  it("says it expired, and starts nothing", async () => {
+    const w = await boot();
+    w.ctx.im.propose({ key: "old", projectId: w.project.id, kind: "workcheck", title: "Old", body: "b", expiresAt: Date.now() + 100, tickets: [{ itemId: w.item.id, key: w.item.key, status: w.item.status }] });
+    const card = await w.said(/^\*\*Old\*\*/);
+    await new Promise(r => setTimeout(r, 150));
+    await w.receive(act("go", card.content.actions![0].token));
+    await w.said(new RegExp(`^This proposal expired at \\d\\d:\\d\\d\\. Send /start ${w.item.key} to start it anyway\\.$`));
+    expect(w.code.starts).toEqual([]);
+  });
+
+  it.each([
+    ["moved to Doing", async (w: Awaited<ReturnType<typeof boot>>) => { w.ctx.items.update(w.project.id, w.item.id, { status: "doing" }, "human"); }, /it is now Doing/],
+    ["gained an open blocker", async (w: Awaited<ReturnType<typeof boot>>) => {
+      const blocker = w.ctx.items.create({ projectId: w.project.id, boardId: w.board.id, title: "First", workType: "coding", status: "todo", by: "human" });
+      w.ctx.items.addRelation(w.project.id, blocker.id, w.item.id); }, /it waits on TOM-\d+/],
+    ["has a live session", async (w: Awaited<ReturnType<typeof boot>>) => { w.code.summary = () => ({ links: [], session: {} as never, proposals: [] }); }, /a session is already working on it/]
+  ])("refuses Start on a ticket that %s", async (_n, change, reason) => {
+    const w = await boot();
+    const { press } = await pressed(w, /^Start /);
+    await change(w);
+    await press("go");
+    await w.said(new RegExp(`^${w.item.key} is no longer ready: ${reason.source}\\.$`));
+    expect(w.code.starts).toEqual([]);
+  });
+
+  it("snoozes on Not now and tells whoever listens which ticket", async () => {
+    const w = await boot();
+    const seen: unknown[][] = [];
+    w.ctx.on("im/proposalDeclined", (...a) => { seen.push(a); });
+    const { press } = await pressed(w, /^Not now$/);
+    await press("skip");
+    await w.said(new RegExp(`^OK\\. I won't propose ${w.item.key} again until it changes\\.$`));
+    expect(seen).toEqual([[w.project.id, w.item.id, "wc1"]]);
+    expect(w.code.starts).toEqual([]);
   });
 });
