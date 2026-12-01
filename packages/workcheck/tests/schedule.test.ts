@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Service, type Context } from "cordis";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { Settings } from "@tomradex/settings";
 import { fresh, settle as ready } from "@tomradex/testkit";
 import { Workcheck } from "@tomradex/workcheck";
@@ -34,7 +34,7 @@ async function boot(config: Record<string, unknown>, since: number, hold?: Promi
   const make = (title: string) => f.items.create({ projectId: p, boardId: board, title, status: "todo", workType: "coding", by: "human" });
   const wc = f.ctx.workcheck;
   wc.store.setConfig(p, { enabled: true, quiet: null, ...config }, since);
-  return { p, make, wc, calls, nextAt: () => wc.store.state(p).nextAt };
+  return { f, p, make, wc, calls, nextAt: () => wc.store.state(p).nextAt };
 }
 
 it("every 1: not due at 13:59, one check at 14:00, next slot 15:00", async () => {
@@ -109,4 +109,45 @@ it("inQuiet wraps midnight and from = to is never quiet", () => {
   expect(inQuiet({ from: "09:00", to: "17:00" }, at(12))).toBe(true);
   expect(inQuiet({ from: "08:00", to: "08:00" }, at(8))).toBe(false);
   expect(inQuiet(null, at(3))).toBe(false);
+});
+
+async function twoProjects() {
+  const t = await boot({ every: 1 }, at(13, 30));
+  const other = t.f.projects.create({ name: "Other" }).id;
+  await ready(); // the db/opened tick for the new project runs first, on the real clock
+  t.wc.store.setConfig(other, { enabled: true, quiet: null, every: 1 }, at(13, 30));
+  const ids = [t.p, other];
+  for (const id of ids) t.wc.store.setNextAt(id, at(14));
+  const warn = vi.fn();
+  t.f.ctx.logger.exporter({ export: (m) => { if (m.type === "warn") warn(...m.args); } });
+  return { t, ids, warn };
+}
+
+it.each([0, 1])("a check that throws (project #%i) does not stop the other or reject the tick, and is logged", async (i) => {
+  const { t, ids, warn } = await twoProjects();
+  const ran: string[] = [];
+  t.wc.check = async (id) => {
+    ran.push(id);
+    if (id === ids[i]) throw new Error("boom");
+  };
+  await expect(t.wc.tick(at(14))).resolves.toBeUndefined();
+  expect(ran.sort()).toEqual([...ids].sort());
+  expect(warn).toHaveBeenCalledTimes(1);
+  expect(String(warn.mock.calls[0]![0])).toContain("boom");
+});
+
+it("a slow check does not delay the other project's check", async () => {
+  const { t, ids } = await twoProjects();
+  let release!: () => void;
+  const hold = new Promise<void>((r) => (release = r));
+  const started: string[] = [];
+  t.wc.check = async (id) => {
+    started.push(id);
+    if (id === ids[0]) await hold;
+  };
+  const ticking = t.wc.tick(at(14));
+  await ready();
+  expect(started).toEqual(ids); // the second started while the first is still blocked
+  release();
+  await ticking;
 });

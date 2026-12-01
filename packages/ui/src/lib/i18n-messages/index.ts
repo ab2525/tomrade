@@ -9,6 +9,7 @@ import { webSearch } from "./webSearch";
 import { projectRules } from "./projectRules";
 import { projectBrief } from "./projectBrief";
 import { templates } from "./templates";
+import { workcheck } from "./workcheck";
 import { agentPanel } from "./agentPanel";
 import { board } from "./board";
 import { card } from "./card";
@@ -101,6 +102,7 @@ export const en = {
   projectRules: projectRules.en,
   projectBrief: projectBrief.en,
   templates: templates.en,
+  workcheck: workcheck.en,
   playbooks: playbooks.en,
   diff: diff.en,
   pluginsPanel: pluginsPanel.en,
@@ -194,6 +196,7 @@ export const zh: typeof en = {
   projectRules: projectRules.zh,
   projectBrief: projectBrief.zh,
   templates: templates.zh,
+  workcheck: workcheck.zh,
   playbooks: playbooks.zh,
   diff: diff.zh,
   pluginsPanel: pluginsPanel.zh,
