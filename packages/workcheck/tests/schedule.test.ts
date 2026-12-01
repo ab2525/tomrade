@@ -34,7 +34,7 @@ async function boot(config: Record<string, unknown>, since: number, hold?: Promi
   const make = (title: string) => f.items.create({ projectId: p, boardId: board, title, status: "todo", workType: "coding", by: "human" });
   const wc = f.ctx.workcheck;
   wc.store.setConfig(p, { enabled: true, quiet: null, ...config }, since);
-  return { p, make, wc, calls, nextAt: () => wc.store.state(p).nextAt };
+  return { f, p, make, wc, calls, nextAt: () => wc.store.state(p).nextAt };
 }
 
 it("every 1: not due at 13:59, one check at 14:00, next slot 15:00", async () => {
@@ -109,4 +109,19 @@ it("inQuiet wraps midnight and from = to is never quiet", () => {
   expect(inQuiet({ from: "09:00", to: "17:00" }, at(12))).toBe(true);
   expect(inQuiet({ from: "08:00", to: "08:00" }, at(8))).toBe(false);
   expect(inQuiet(null, at(3))).toBe(false);
+});
+
+it("a check that throws does not stop other projects or reject the tick", async () => {
+  const t = await boot({ every: 1 }, at(13, 30));
+  const other = t.f.projects.create({ name: "Other" }).id;
+  await ready(); // the db/opened tick for the new project runs first, on the real clock
+  t.wc.store.setConfig(other, { enabled: true, quiet: null, every: 1 }, at(13, 30));
+  for (const id of [t.p, other]) t.wc.store.setNextAt(id, at(14));
+  const ran: string[] = [];
+  t.wc.check = async (id) => {
+    ran.push(id);
+    if (id === other) throw new Error("boom");
+  };
+  await expect(t.wc.tick(at(14))).resolves.toBeUndefined();
+  expect(ran.sort()).toEqual([t.p, other].sort());
 });
