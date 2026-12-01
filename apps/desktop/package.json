@@ -147,6 +147,7 @@
     "@tomradex/pr-feedback": "workspace:*",
     "@tomradex/change-review": "workspace:*",
     "@tomradex/watchdog": "workspace:*",
+    "@tomradex/workcheck": "workspace:*",
     "@tomradex/dispatch": "workspace:*",
     "@tomradex/projects": "workspace:*",
     "@tomradex/pty-host": "workspace:*",

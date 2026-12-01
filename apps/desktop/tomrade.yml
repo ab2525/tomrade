@@ -462,6 +462,9 @@ plugins:
   # panes or background sessions, within limits. Runs on this machine only.
   - id: night-shift
     name: "@tomradex/night-shift"
+  # Gathers what changed in a project since the last check, with no model.
+  - id: workcheck
+    name: "@tomradex/workcheck"
   # Reads what a repository already holds (unmerged branches, idle worktrees,
   # issues and, with leave, local agent sessions) into a draft a person ticks.
   - id: takeover
