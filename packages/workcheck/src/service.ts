@@ -7,6 +7,9 @@ import type {} from "@tomradex/projects";
 import type {} from "@tomradex/items";
 import type {} from "@tomradex/oplog";
 import type {} from "@tomradex/settings";
+import { nextRun } from "@tomradex/schedules";
+import { WorkcheckPluginConfig } from "./config.js";
+import { inQuiet } from "./quiet.js";
 import { gather, hasNews } from "./digest.js";
 import { WORKCHECK_SYSTEM, workcheckUser } from "./prompt.js";
 import { countOf, render } from "./render.js";
@@ -15,6 +18,7 @@ import { WorkcheckState } from "./state.js";
 import { WORKCHECK_WORDS } from "./words.js";
 
 const errorMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+const LATE_MS = 5 * 60_000;
 const PROPOSAL_MS = 30 * 60_000;
 export type CheckTrigger = "schedule" | "catch-up" | "manual";
 
@@ -24,21 +28,36 @@ declare module "cordis" {
   }
 }
 
-/** The part of a workcheck that needs no model: its state and the digest. Nothing here runs on its own yet. */
+/** A workcheck per project: its state, its digest, the worker call and the roundup, run on its own timer (not a routine action) so quiet hours and catch-up stay its own. */
 export class Workcheck extends Service {
   static provide = "workcheck";
   static inject = ["db", "items", "oplog", "settings", "llm"];
+  static Config = WorkcheckPluginConfig;
 
   readonly store: WorkcheckState;
   private readonly running = new Set<string>();
 
-  constructor(ctx: Context) {
+  constructor(
+    ctx: Context,
+    public readonly config: WorkcheckPluginConfig = WorkcheckPluginConfig.parse({})
+  ) {
     super(ctx, "workcheck");
     this.store = new WorkcheckState(ctx);
     ctx.on("im/proposalDeclined", (projectId, itemId) => {
       const item = ctx.items.get(projectId, itemId);
       if (item) this.store.snooze(projectId, itemId, item.version);
     });
+  }
+
+  /** Runs what is due. A slot is moved on first; missed slots are never replayed, one check covers everything since the watermark. */
+  async tick(now = Date.now()): Promise<void> {
+    for (const projectId of this.ctx.db.openIds()) {
+      const { config, nextAt } = this.store.state(projectId);
+      if (!config.enabled || nextAt === null || nextAt > now) continue;
+      this.store.setNextAt(projectId, nextRun({ kind: "hourly", every: config.every }, now));
+      if (inQuiet(config.quiet, now)) this.store.record(projectId, { at: now, outcome: "quiet", detail: null });
+      else await this.check(projectId, now - nextAt > LATE_MS ? "catch-up" : "schedule", now);
+    }
   }
 
   /** One check: gather, and only when something is new ask the worker once, then tell IM. The only writes are workcheck's own tables. */
@@ -78,6 +97,9 @@ export class Workcheck extends Service {
 
   [Service.init]() {
     this.ctx.db.migrate("workcheck", MIGRATIONS, { tables: TABLES });
+    const timer = setInterval(() => void this.tick(), this.config.tickMs);
+    this.ctx.effect(() => () => clearInterval(timer), "workcheck tick");
+    this.ctx.on("db/opened", () => void this.tick());
   }
 }
 

@@ -23,6 +23,7 @@
     { "path": "../oplog" },
     { "path": "../pr-feedback" },
     { "path": "../projects" },
+    { "path": "../schedules" },
     { "path": "../settings" },
     { "path": "../watchdog" }
   ]

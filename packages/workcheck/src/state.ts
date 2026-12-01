@@ -1,4 +1,5 @@
 import type { Context } from "cordis";
+import { nextRun } from "@tomradex/schedules";
 import { WorkcheckConfig } from "./config.js";
 
 export type CheckOutcome = "sent" | "nothing-new" | "silent" | "quiet" | "failed" | "dropped" | "pending";
@@ -58,12 +59,21 @@ export class WorkcheckState {
     };
   }
 
-  setConfig(projectId: string, input: unknown): WorkcheckConfig {
+  /** Turning it on, or changing `every`, sets the next slot from now (never now itself); turning it off clears it. */
+  setConfig(projectId: string, input: unknown, now = Date.now()): WorkcheckConfig {
     const config = WorkcheckConfig.parse(input);
+    const before = this.state(projectId);
+    const nextAt = !config.enabled ? null : before.config.enabled && before.config.every === config.every ? before.nextAt : nextRun({ kind: "hourly", every: config.every }, now);
     this.db(projectId)
-      .prepare("INSERT INTO plugin_workcheck_state (project_id, config_json) VALUES (?, ?) ON CONFLICT(project_id) DO UPDATE SET config_json = excluded.config_json")
-      .run(projectId, JSON.stringify(config));
+      .prepare("INSERT INTO plugin_workcheck_state (project_id, config_json, next_at) VALUES (?, ?, ?) ON CONFLICT(project_id) DO UPDATE SET config_json = excluded.config_json, next_at = excluded.next_at")
+      .run(projectId, JSON.stringify(config), nextAt);
     return config;
+  }
+
+  /** Moves the slot on before a check runs, so a slow or failed check is not run again by the next tick. */
+  setNextAt(projectId: string, nextAt: number | null): void {
+    this.ensure(projectId);
+    this.db(projectId).prepare("UPDATE plugin_workcheck_state SET next_at = ? WHERE project_id = ?").run(nextAt, projectId);
   }
 
   /** A check that is done with these facts: the watermark moves and they count as seen. */
