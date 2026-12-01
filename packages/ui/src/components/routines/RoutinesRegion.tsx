@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { Schedule, Template } from "@tomradex/schedules";
 import { Icon } from "~/components/icons";
 import { SectionHead, Spacer, Tag } from "~/components/ui/atoms";
+import { WorkcheckCard } from "./WorkcheckCard";
 import { RoutineDialog, SuggestionsPane } from "~/components/dialogs/TemplatesDialog";
 import { agoLabel } from "~/lib/domain";
 import { useI18n } from "~/lib/i18n";
@@ -34,6 +35,7 @@ export function RoutinesRegion({ projectId, onOpenIssue, onOpenThread }: { proje
         )}
       </div>
       <div className="routines-main">
+        <WorkcheckCard projectId={projectId} />
         {templates.isError ? (
           <p className="meta-txt">{t("templates.off")}</p>
         ) : (
