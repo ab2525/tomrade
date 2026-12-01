@@ -105,3 +105,11 @@ Regional routing, the database scope guard, cleanup schedules and provider-log
 settings must be in place before this separation can be claimed for a release.
 If you deploy Tomrade yourself, apply `supabase/migrations`, schedule their
 cleanup and aggregation jobs, and check your endpoints; selecting “auto” alone does not create regional hosting.
+
+## Workcheck
+
+When a workcheck is turned on for a project, then once per check that finds
+something new, that project's ticket keys, titles, statuses, open question text
+and excerpts of the tickets it might propose are sent to your worker model. A
+check with nothing new sends nothing. Tomrade stores no answer: only the last
+outcome of the check is kept, on this computer.

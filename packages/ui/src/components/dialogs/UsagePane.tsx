@@ -315,6 +315,7 @@ const PURPOSES: Record<string, MessageKey> = {
   inbox: "usage.purposeInbox",
   playbook: "usage.purposePlaybook",
   "night-shift": "usage.purposeNightShift",
+  workcheck: "usage.purposeWorkcheck",
   branch: "usage.purposeBranch"
 };
 
