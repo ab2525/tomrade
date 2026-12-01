@@ -1,6 +1,7 @@
 import type { Context } from "cordis";
 import { nextRun } from "@tomradex/schedules";
 import { WorkcheckConfig } from "./config.js";
+import type { Candidate } from "./digest.js";
 
 export type CheckOutcome = "sent" | "nothing-new" | "silent" | "quiet" | "failed" | "dropped" | "pending";
 
@@ -27,6 +28,17 @@ interface Row {
   last_check_at: number | null;
   last_outcome: CheckOutcome | null;
   last_detail: string | null;
+}
+
+/** A batched check waiting for its answer. `user` is kept verbatim: asking again must reproduce the same request hash. */
+export interface Outstanding {
+  key: string;
+  gatheredAt: number;
+  user: string;
+  seq: number;
+  seen: string[];
+  blocked: string[];
+  candidates: Candidate[];
 }
 
 export interface Last {
@@ -90,6 +102,16 @@ export class WorkcheckState {
     this.db(projectId)
       .prepare("UPDATE plugin_workcheck_state SET last_check_at = ?, last_outcome = ?, last_detail = ? WHERE project_id = ?")
       .run(last.at, last.outcome, last.detail, projectId);
+  }
+
+  outstanding(projectId: string): Outstanding | null {
+    const row = this.db(projectId).prepare("SELECT outstanding_json FROM plugin_workcheck_state WHERE project_id = ?").get(projectId) as { outstanding_json: string | null } | undefined;
+    return row?.outstanding_json ? (JSON.parse(row.outstanding_json) as Outstanding) : null;
+  }
+
+  setOutstanding(projectId: string, outstanding: Outstanding | null): void {
+    this.ensure(projectId);
+    this.db(projectId).prepare("UPDATE plugin_workcheck_state SET outstanding_json = ? WHERE project_id = ?").run(outstanding && JSON.stringify(outstanding), projectId);
   }
 
   snooze(projectId: string, itemId: string, version: number, at = Date.now()): void {

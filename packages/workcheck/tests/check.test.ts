@@ -118,3 +118,99 @@ it("Not now snoozes the ticket until its version changes", async () => {
   t.items.update(t.p, a.id, { title: "A2" }, "human");
   expect(t.wc.store.snoozed(t.p).has(a.id)).toBe(false);
 });
+
+// batch delivery: the stub throws BatchPending on the first ask of a key and answers the second
+import { BatchPending } from "@tomradex/llm";
+type BCall = Call & { delivery?: string; key?: string; timeoutMs?: number };
+const landed = (t: { ctx: Context }, key: string) => t.ctx.emit("llm/batchLanded", { key, purpose: "workcheck", outcome: "answered" } as never);
+const flush = () => new Promise((r) => setTimeout(r, 20));
+
+async function bootBatch(config: Record<string, unknown> = {}) {
+  const asked = new Set<string>();
+  const t = await boot((c: BCall) => {
+    if (c.delivery === "batch" && !asked.has(c.key!)) { asked.add(c.key!); return new BatchPending(c.key!); }
+    return say({ sections: [{ kind: "done", lines: [line(c)] }] });
+  }, config);
+  t.make("A");
+  return t;
+}
+
+it("batch: pending stores the outstanding row, sends nothing and the next check skips the model", async () => {
+  const t = await bootBatch();
+  await t.wc.check(t.p, "manual");
+  expect(t.calls[0]).toMatchObject({ delivery: "batch", timeoutMs: 0 });
+  expect(t.sent).toHaveLength(0);
+  expect(t.wc.store.state(t.p).lastOutcome).toBe("pending");
+  expect(t.wc.store.outstanding(t.p)).toMatchObject({ key: expect.stringMatching(/^workcheck:/), user: t.calls[0]!.user });
+  await t.wc.check(t.p, "manual");
+  expect(t.calls).toHaveLength(1);
+});
+
+it("batch: landing within a cadence asks again with the same prompt, sends as of the gather time and settles", async () => {
+  const t = await bootBatch();
+  const gathered = Date.now() - 60_000;
+  await t.wc.check(t.p, "manual", gathered);
+  const out = t.wc.store.outstanding(t.p)!;
+  landed(t, out.key);
+  await flush();
+  expect(t.calls).toHaveLength(2);
+  expect(t.calls[1]).toMatchObject({ user: out.user, key: out.key, delivery: "batch" });
+  expect(t.sent).toHaveLength(1);
+  const at = new Date(gathered);
+  expect(t.sent[0]!.n.title).toContain(`${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`);
+  expect(t.wc.store.outstanding(t.p)).toBeNull();
+  expect(t.wc.store.state(t.p)).toMatchObject({ lastOutcome: "sent", seq: out.seq, seen: out.seen });
+});
+
+it("batch: landing more than a cadence late drops it, and the next check still sees the facts", async () => {
+  const t = await bootBatch();
+  await t.wc.check(t.p, "manual", Date.now() - 2 * 3_600_000);
+  const out = t.wc.store.outstanding(t.p)!;
+  landed(t, out.key);
+  await flush();
+  expect(t.sent).toHaveLength(0);
+  expect(t.calls).toHaveLength(1);
+  expect(t.wc.store.state(t.p)).toMatchObject({ lastOutcome: "dropped", seq: 0 });
+  expect(t.wc.store.outstanding(t.p)).toBeNull();
+  await t.wc.check(t.p, "manual");
+  expect(t.calls).toHaveLength(2);
+});
+
+it("batch: a landed event is handled from the db row alone; other keys are ignored", async () => {
+  const t = await bootBatch();
+  await t.wc.check(t.p, "manual");
+  const out = t.wc.store.outstanding(t.p)!;
+  t.wc.store.setOutstanding(t.p, { ...out, key: "workcheck:other" });
+  t.wc.store.setOutstanding(t.p, out);
+  landed(t, "workcheck:unknown");
+  await flush();
+  expect(t.wc.store.outstanding(t.p)).not.toBeNull();
+  landed(t, out.key);
+  await flush();
+  expect(t.sent).toHaveLength(1);
+});
+
+it("batch: an outstanding row older than a cadence plus 25 hours is cleared and the check goes on", async () => {
+  const t = await bootBatch();
+  await t.wc.check(t.p, "manual", Date.now() - 27 * 3_600_000);
+  expect(t.wc.store.outstanding(t.p)).not.toBeNull();
+  await t.wc.check(t.p, "manual");
+  expect(t.calls).toHaveLength(2);
+});
+
+it("batch: an answer straight back (not eligible) behaves like the standard path", async () => {
+  const t = await boot((c) => say({ sections: [{ kind: "done", lines: [line(c)] }] }));
+  t.make("A");
+  await t.wc.check(t.p, "manual");
+  expect(t.sent).toHaveLength(1);
+  expect(t.wc.store.outstanding(t.p)).toBeNull();
+  expect(t.wc.store.state(t.p).lastOutcome).toBe("sent");
+});
+
+it("standard delivery passes neither delivery nor key", async () => {
+  const t = await boot((c) => say({ sections: [{ kind: "done", lines: [line(c)] }] }), { delivery: "standard" });
+  t.make("A");
+  await t.wc.check(t.p, "manual");
+  expect("delivery" in t.calls[0]!).toBe(false);
+  expect("key" in t.calls[0]!).toBe(false);
+});
