@@ -117,3 +117,23 @@ it("keeps to the limits: 15 candidates, titles clipped", async () => {
   expect(d.candidates).toHaveLength(15);
   expect(d.candidates[0]!.title.length).toBeLessThanOrEqual(120);
 });
+
+it("over 40 facts, every section stays represented and candidates match their facts", async () => {
+  const t = await boot();
+  const blocker = t.make("Blocker");
+  const b = t.make("B");
+  t.items.addRelation(t.p, blocker.id, b.id);
+  t.settle(t.run({ propose: false }));
+  t.items.update(t.p, blocker.id, { status: "done" }, "human");
+  for (let i = 0; i < 45; i++) t.items.update(t.p, t.make(`Busy ${i}`).id, { status: "doing" }, "ai:test");
+  t.make("Idea");
+  const d = t.run({}, Date.now() + 365 * 86_400_000);
+  const sections = new Set(d.facts.map((x) => x.section));
+  expect(d.facts.length).toBeLessThanOrEqual(40);
+  expect(sections).toContain("moved");
+  expect(sections).toContain("unblocked");
+  expect(sections).toContain("stale");
+  expect(sections).toContain("candidate");
+  const shown = d.facts.filter((x) => x.section === "candidate").map((x) => x.itemId);
+  expect(d.candidates.map((c) => c.itemId)).toEqual(shown);
+});
