@@ -16,7 +16,7 @@ import { cn } from "~/lib/utils";
 import { readableError } from "~/lib/toast";
 
 const ID = /^[A-Za-z0-9_-]{1,32}$/;
-const SHARED: ImSettings["notify"] = { tickets: true, code: true, presence: false, routines: false, attention: true };
+const SHARED: ImSettings["notify"] = { tickets: true, code: true, presence: false, routines: false, attention: true, workcheck: true };
 const EMPTY: ImSettings = { connections: [], identities: [], routes: [], notify: SHARED };
 
 const STATE_KEY: Record<ImConnectionView["state"], MessageKey> = {
@@ -219,6 +219,7 @@ const NOTIFY: readonly (readonly [ImNotifyKind, MessageKey, MessageKey, IconId])
   ["code", "imSettings.notifyCode", "imSettings.notifyCodeHelp", "i-branch"],
   ["presence", "imSettings.notifyPresence", "imSettings.notifyPresenceHelp", "i-monitor"],
   ["routines", "imSettings.notifyRoutines", "imSettings.notifyRoutinesHelp", "i-calendar"],
+  ["workcheck", "imSettings.notifyWorkcheck", "imSettings.notifyWorkcheckHelp", "i-inbox"],
   ["attention", "imSettings.notifyAttention", "imSettings.notifyAttentionHelp", "i-alarm"]
 ];
 
@@ -400,7 +401,7 @@ function RouteRow({ route, names, shared, onChange, onRemove }: { route: ImRoute
                 <>
                   <div className="eyebrow">{t("imSettings.notify")}</div>
                   <div className="row" style={{ gap: 16, flexWrap: "wrap" }}>
-                    {NOTIFY.map(([key, label]) => (
+                    {NOTIFY.filter(([key]) => !(group && key === "workcheck")).map(([key, label]) => (
                       <label key={key} className="row" style={{ gap: 6 }}>
                         <button type="button" className="switch" role="switch" aria-checked={notify[key]} aria-label={t(label)} onClick={() => set({ notify: { ...notify, [key]: !notify[key] } })} />
                         {t(label)}
