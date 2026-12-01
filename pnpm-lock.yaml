@@ -3544,6 +3544,9 @@ importers:
       '@tomradex/projects':
         specifier: workspace:*
         version: link:../projects
+      '@tomradex/schedules':
+        specifier: workspace:*
+        version: link:../schedules
       '@tomradex/settings':
         specifier: workspace:*
         version: link:../settings
