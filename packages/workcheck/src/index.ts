@@ -1,0 +1,5 @@
+export { Workcheck, Workcheck as default } from "./service.js";
+export { WorkcheckConfig } from "./config.js";
+export { gather, hasNews, type Candidate, type Digest, type Fact } from "./digest.js";
+export { WorkcheckState, type CheckOutcome, type State } from "./state.js";
+export { WORKCHECK_WORDS } from "./words.js";
