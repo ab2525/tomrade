@@ -175,6 +175,24 @@ describe("who sees what in IM", () => {
     expect(nobody.ctx.im.announce({ key: "k", title: "t", body: "" })).toBe(false);
   });
 
+  it("sends a workcheck announcement only where workcheck is on, and a plain one by attention", async () => {
+    expect(ImSettings.parse({}).notify.workcheck).toBe(true);
+    const on = await boot();
+    await on.receive(dm("d1", "hello"));
+    await expect.poll(() => on.to("dm-owner"), { timeout: 5000 }).toContain("re:hello");
+    expect(on.ctx.im.announce({ key: "k", title: "t", body: "", kind: "workcheck" })).toBe(true);
+    const off = await boot({}, { notify: { workcheck: false } });
+    await off.receive(dm("d1", "hello"));
+    await expect.poll(() => off.to("dm-owner"), { timeout: 5000 }).toContain("re:hello");
+    expect(off.ctx.im.announce({ key: "k", title: "t", body: "", kind: "workcheck" })).toBe(false);
+    expect(off.ctx.im.announce({ key: "k2", title: "t", body: "" })).toBe(true);
+    const quiet = await boot({}, { notify: { attention: false } });
+    await quiet.receive(dm("d1", "hello"));
+    await expect.poll(() => quiet.to("dm-owner"), { timeout: 5000 }).toContain("re:hello");
+    expect(quiet.ctx.im.announce({ key: "k", title: "t", body: "", kind: "workcheck" })).toBe(true);
+    expect(quiet.ctx.im.announce({ key: "k2", title: "t", body: "" })).toBe(false);
+  });
+
   it("follows what every conversation hears unless the conversation chose for itself", async () => {
     const w = await boot({ notify: { routines: true } }, { notify: { routines: false } });
     await w.receive(dm("d1", "hello"));
