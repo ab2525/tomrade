@@ -32,6 +32,7 @@
     "@tomradex/oplog": "workspace:*",
     "@tomradex/pr-feedback": "workspace:*",
     "@tomradex/projects": "workspace:*",
+    "@tomradex/schedules": "workspace:*",
     "@tomradex/settings": "workspace:*",
     "@tomradex/watchdog": "workspace:*",
     "cordis": "4.0.0-rc.8",
