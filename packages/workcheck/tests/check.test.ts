@@ -176,18 +176,45 @@ it("batch: landing more than a cadence late drops it, and the next check still s
   expect(t.calls).toHaveLength(2);
 });
 
-it("batch: a landed event is handled from the db row alone; other keys are ignored", async () => {
+it("batch: after a service restart a landed event is handled from the db row alone; other keys are ignored", async () => {
   const t = await bootBatch();
   await t.wc.check(t.p, "manual");
   const out = t.wc.store.outstanding(t.p)!;
-  t.wc.store.setOutstanding(t.p, { ...out, key: "workcheck:other" });
-  t.wc.store.setOutstanding(t.p, out);
+  t.ctx.registry.delete(Workcheck);
+  await t.ctx.plugin(Workcheck);
+  expect(t.ctx.workcheck).not.toBe(t.wc);
   landed(t, "workcheck:unknown");
   await flush();
-  expect(t.wc.store.outstanding(t.p)).not.toBeNull();
+  expect(t.ctx.workcheck.store.outstanding(t.p)).not.toBeNull();
   landed(t, out.key);
   await flush();
   expect(t.sent).toHaveLength(1);
+  expect(t.ctx.workcheck.store.outstanding(t.p)).toBeNull();
+});
+
+it("batch: the stored facts, not rebuilt ones, validate the landed answer", async () => {
+  const t = await bootBatch();
+  const task = t.make("B");
+  t.items.update(t.p, task.id, { status: "done" }, "human");
+  await t.wc.check(t.p, "manual");
+  const out = t.wc.store.outstanding(t.p)!;
+  expect(out.facts.some((f) => f.section !== "moved")).toBe(true);
+  expect(out.facts.map((f) => f.id)).toEqual(out.seen);
+  landed(t, out.key);
+  await flush();
+  expect(t.sent).toHaveLength(1);
+});
+
+it("batch: a second BatchPending on landing keeps the row and records nothing", async () => {
+  const t = await boot((c: BCall) => (c.delivery === "batch" ? new BatchPending(c.key!) : say()));
+  t.make("A");
+  await t.wc.check(t.p, "manual");
+  const out = t.wc.store.outstanding(t.p)!;
+  landed(t, out.key);
+  await flush();
+  expect(t.calls).toHaveLength(2);
+  expect(t.wc.store.outstanding(t.p)).toEqual(out);
+  expect(t.wc.store.state(t.p).lastOutcome).toBe("pending");
 });
 
 it("batch: an outstanding row older than a cadence plus 25 hours is cleared and the check goes on", async () => {

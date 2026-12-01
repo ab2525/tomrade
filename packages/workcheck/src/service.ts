@@ -137,7 +137,7 @@ export class Workcheck extends Service {
         result = await this.ask(user, batch);
       } catch (error) {
         if (batch && error instanceof BatchPending) {
-          this.store.setOutstanding(projectId, { key: batch, gatheredAt: digest.asOf, user, ...settled, candidates: digest.candidates });
+          this.store.setOutstanding(projectId, { key: batch, gatheredAt: digest.asOf, user, ...settled, facts: digest.facts, candidates: digest.candidates });
           return this.store.record(projectId, { at: now, outcome: "pending", detail: null });
         }
         this.store.record(projectId, { at: now, outcome: "failed", detail: errorMessage(error) });
@@ -167,12 +167,14 @@ export class Workcheck extends Service {
         try {
           result = await this.ask(out.user, key);
         } catch (error) {
+          // still out: the row stays, and the next landed event or the age limit settles it
+          if (error instanceof BatchPending) continue;
           this.store.setOutstanding(projectId, null);
           this.store.record(projectId, { at: now, outcome: "failed", detail: errorMessage(error) });
           this.ctx.logger("workcheck").warn(`the batched check of ${projectId} failed: ${errorMessage(error)}`);
           continue;
         }
-        const digest: Digest = { project: "", asOf: out.gatheredAt, seq: out.seq, facts: out.seen.map((id) => ({ id, section: "moved", new: true, data: {} })), candidates: out.candidates, blocked: out.blocked };
+        const digest: Digest = { project: "", asOf: out.gatheredAt, seq: out.seq, facts: out.facts, candidates: out.candidates, blocked: out.blocked };
         this.store.setOutstanding(projectId, null);
         this.deliver(projectId, result, digest, config, { seq: out.seq, seen: out.seen, blocked: out.blocked, at: now });
       } finally {

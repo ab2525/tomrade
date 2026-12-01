@@ -1,7 +1,7 @@
 import type { Context } from "cordis";
 import { nextRun } from "@tomradex/schedules";
 import { WorkcheckConfig } from "./config.js";
-import type { Candidate } from "./digest.js";
+import type { Candidate, Fact } from "./digest.js";
 
 export type CheckOutcome = "sent" | "nothing-new" | "silent" | "quiet" | "failed" | "dropped" | "pending";
 
@@ -38,6 +38,8 @@ export interface Outstanding {
   seq: number;
   seen: string[];
   blocked: string[];
+  /** What the answer is validated against, as gathered. */
+  facts: Fact[];
   candidates: Candidate[];
 }
 
