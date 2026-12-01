@@ -51,13 +51,24 @@ export class Workcheck extends Service {
 
   /** Runs what is due. A slot is moved on first; missed slots are never replayed, one check covers everything since the watermark. */
   async tick(now = Date.now()): Promise<void> {
+    const checks: Promise<void>[] = [];
     for (const projectId of this.ctx.db.openIds()) {
-      const { config, nextAt } = this.store.state(projectId);
-      if (!config.enabled || nextAt === null || nextAt > now) continue;
-      this.store.setNextAt(projectId, nextRun({ kind: "hourly", every: config.every }, now));
-      if (inQuiet(config.quiet, now)) this.store.record(projectId, { at: now, outcome: "quiet", detail: null });
-      else await this.check(projectId, now - nextAt > LATE_MS ? "catch-up" : "schedule", now);
+      try {
+        const { config, nextAt } = this.store.state(projectId);
+        if (!config.enabled || nextAt === null || nextAt > now) continue;
+        this.store.setNextAt(projectId, nextRun({ kind: "hourly", every: config.every }, now));
+        if (inQuiet(config.quiet, now)) this.store.record(projectId, { at: now, outcome: "quiet", detail: null });
+        // Started, not awaited in turn: one slow check must not hold up the next project's slot.
+        else checks.push(this.check(projectId, now - nextAt > LATE_MS ? "catch-up" : "schedule", now).catch((error) => this.warn(projectId, error)));
+      } catch (error) {
+        this.warn(projectId, error);
+      }
     }
+    await Promise.all(checks);
+  }
+
+  private warn(projectId: string, error: unknown) {
+    this.ctx.logger("workcheck").warn(`the tick for ${projectId} failed: ${errorMessage(error)}`);
   }
 
   /** One check: gather, and only when something is new ask the worker once, then tell IM. The only writes are workcheck's own tables. */
@@ -97,9 +108,10 @@ export class Workcheck extends Service {
 
   [Service.init]() {
     this.ctx.db.migrate("workcheck", MIGRATIONS, { tables: TABLES });
-    const timer = setInterval(() => void this.tick(), this.config.tickMs);
+    const run = () => this.tick().catch((error) => this.ctx.logger("workcheck").warn(`the tick failed: ${errorMessage(error)}`));
+    const timer = setInterval(run, this.config.tickMs);
     this.ctx.effect(() => () => clearInterval(timer), "workcheck tick");
-    this.ctx.on("db/opened", () => void this.tick());
+    this.ctx.on("db/opened", () => void run());
   }
 }
 
