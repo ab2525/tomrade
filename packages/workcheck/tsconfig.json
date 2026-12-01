@@ -17,6 +17,7 @@
     { "path": "../domain" },
     { "path": "../im" },
     { "path": "../inbox" },
+    { "path": "../ipc" },
     { "path": "../items" },
     { "path": "../llm" },
     { "path": "../night-shift" },

@@ -26,6 +26,7 @@
     "@tomradex/domain": "workspace:*",
     "@tomradex/im": "workspace:*",
     "@tomradex/inbox": "workspace:*",
+    "@tomradex/ipc": "workspace:*",
     "@tomradex/items": "workspace:*",
     "@tomradex/llm": "workspace:*",
     "@tomradex/night-shift": "workspace:*",

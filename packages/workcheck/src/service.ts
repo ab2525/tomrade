@@ -1,20 +1,21 @@
 import { Context, Service } from "cordis";
 import { languageName } from "@tomradex/domain";
 import type {} from "@tomradex/db";
-import type {} from "@tomradex/im";
+import { ImSettings } from "@tomradex/im";
+import type {} from "@tomradex/ipc";
 import type {} from "@tomradex/llm";
 import type {} from "@tomradex/projects";
 import type {} from "@tomradex/items";
 import type {} from "@tomradex/oplog";
 import type {} from "@tomradex/settings";
 import { nextRun } from "@tomradex/schedules";
-import { WorkcheckPluginConfig } from "./config.js";
+import { WorkcheckConfig, WorkcheckPluginConfig } from "./config.js";
 import { inQuiet } from "./quiet.js";
 import { gather, hasNews } from "./digest.js";
 import { WORKCHECK_SYSTEM, workcheckUser } from "./prompt.js";
 import { countOf, render } from "./render.js";
 import { WorkcheckResult, validate } from "./result.js";
-import { WorkcheckState } from "./state.js";
+import { WorkcheckState, type State } from "./state.js";
 import { WORKCHECK_WORDS } from "./words.js";
 
 const errorMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error));
@@ -22,9 +23,34 @@ const LATE_MS = 5 * 60_000;
 const PROPOSAL_MS = 30 * 60_000;
 export type CheckTrigger = "schedule" | "catch-up" | "manual";
 
+/** What the Routines card shows: a project's settings, how the last check went, and whether a roundup has anyone to go to. */
+export interface WorkcheckView {
+  config: WorkcheckConfig;
+  lastCheckAt: State["lastCheckAt"];
+  lastOutcome: State["lastOutcome"];
+  lastDetail: State["lastDetail"];
+  nextAt: State["nextAt"];
+  imPaired: boolean;
+}
+
 declare module "cordis" {
   interface Context {
     workcheck: Workcheck;
+  }
+  interface Events {
+    /** A project's workcheck was set, or a check finished. */
+    "workcheck/changed"(projectId: string): void;
+  }
+}
+
+declare module "@tomradex/ipc" {
+  interface Channels {
+    "workcheck.get": (projectId: string) => WorkcheckView;
+    "workcheck.set": (projectId: string, input: WorkcheckConfig) => WorkcheckView;
+    "workcheck.run": (projectId: string) => Promise<WorkcheckView>;
+  }
+  interface Broadcasts {
+    "workcheck.changed": (projectId: string) => void;
   }
 }
 
@@ -47,6 +73,23 @@ export class Workcheck extends Service {
       const item = ctx.items.get(projectId, itemId);
       if (item) this.store.snooze(projectId, itemId, item.version);
     });
+  }
+
+  view(projectId: string): WorkcheckView {
+    const { config, lastCheckAt, lastOutcome, lastDetail, nextAt } = this.store.state(projectId);
+    const imPaired = ImSettings.parse(this.ctx.settings.get().im ?? {}).identities.length > 0;
+    return { config, lastCheckAt, lastOutcome, lastDetail, nextAt, imPaired };
+  }
+
+  set(projectId: string, input: unknown): WorkcheckView {
+    this.store.setConfig(projectId, input);
+    this.ctx.emit("workcheck/changed", projectId);
+    return this.view(projectId);
+  }
+
+  async run(projectId: string): Promise<WorkcheckView> {
+    await this.check(projectId, "manual");
+    return this.view(projectId);
   }
 
   /** Runs what is due. A slot is moved on first; missed slots are never replayed, one check covers everything since the watermark. */
@@ -103,6 +146,7 @@ export class Workcheck extends Service {
       this.store.settle(projectId, { ...settled, outcome: "sent", detail: WORKCHECK_WORDS("en")(n === 1 ? "countOne" : "countMany", { n }) });
     } finally {
       this.running.delete(projectId);
+      this.ctx.emit("workcheck/changed", projectId);
     }
   }
 
@@ -112,6 +156,12 @@ export class Workcheck extends Service {
     const timer = setInterval(run, this.config.tickMs);
     this.ctx.effect(() => () => clearInterval(timer), "workcheck tick");
     this.ctx.on("db/opened", () => void run());
+    this.ctx.inject(["ipc"], (ctx) => {
+      ctx.ipc.handle("workcheck.get", (projectId) => ctx.workcheck.view(projectId));
+      ctx.ipc.handle("workcheck.set", (projectId, input) => ctx.workcheck.set(projectId, input));
+      ctx.ipc.handle("workcheck.run", (projectId) => ctx.workcheck.run(projectId));
+      ctx.on("workcheck/changed", (projectId) => ctx.ipc.send("workcheck.changed", projectId));
+    });
   }
 }
 

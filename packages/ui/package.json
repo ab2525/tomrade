@@ -105,6 +105,7 @@
     "@tomradex/takeover": "workspace:*",
     "@tomradex/build-page": "workspace:*",
     "@tomradex/schedules": "workspace:*",
+    "@tomradex/workcheck": "workspace:*",
     "@tomradex/settings": "workspace:*",
     "@tomradex/storage": "workspace:*",
     "@tomradex/web-search": "workspace:*",
