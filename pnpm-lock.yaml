@@ -3480,6 +3480,9 @@ importers:
       '@tomradex/web-search':
         specifier: workspace:*
         version: link:../web-search
+      '@tomradex/workcheck':
+        specifier: workspace:*
+        version: link:../workcheck
       '@types/react':
         specifier: ^19.2.0
         version: 19.2.18
@@ -3612,12 +3615,21 @@ importers:
       '@tomradex/domain':
         specifier: workspace:*
         version: link:../domain
+      '@tomradex/im':
+        specifier: workspace:*
+        version: link:../im
       '@tomradex/inbox':
         specifier: workspace:*
         version: link:../inbox
+      '@tomradex/ipc':
+        specifier: workspace:*
+        version: link:../ipc
       '@tomradex/items':
         specifier: workspace:*
         version: link:../items
+      '@tomradex/llm':
+        specifier: workspace:*
+        version: link:../llm
       '@tomradex/night-shift':
         specifier: workspace:*
         version: link:../night-shift
@@ -3627,6 +3639,12 @@ importers:
       '@tomradex/pr-feedback':
         specifier: workspace:*
         version: link:../pr-feedback
+      '@tomradex/projects':
+        specifier: workspace:*
+        version: link:../projects
+      '@tomradex/schedules':
+        specifier: workspace:*
+        version: link:../schedules
       '@tomradex/settings':
         specifier: workspace:*
         version: link:../settings

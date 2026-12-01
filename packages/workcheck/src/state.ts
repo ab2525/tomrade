@@ -1,5 +1,7 @@
 import type { Context } from "cordis";
+import { nextRun } from "@tomradex/schedules";
 import { WorkcheckConfig } from "./config.js";
+import type { Candidate, Fact } from "./digest.js";
 
 export type CheckOutcome = "sent" | "nothing-new" | "silent" | "quiet" | "failed" | "dropped" | "pending";
 
@@ -26,6 +28,19 @@ interface Row {
   last_check_at: number | null;
   last_outcome: CheckOutcome | null;
   last_detail: string | null;
+}
+
+/** A batched check waiting for its answer. `user` is kept verbatim: asking again must reproduce the same request hash. */
+export interface Outstanding {
+  key: string;
+  gatheredAt: number;
+  user: string;
+  seq: number;
+  seen: string[];
+  blocked: string[];
+  /** What the answer is validated against, as gathered. */
+  facts: Fact[];
+  candidates: Candidate[];
 }
 
 export interface Last {
@@ -58,12 +73,21 @@ export class WorkcheckState {
     };
   }
 
-  setConfig(projectId: string, input: unknown): WorkcheckConfig {
+  /** Turning it on, or changing `every`, sets the next slot from now (never now itself); turning it off clears it. */
+  setConfig(projectId: string, input: unknown, now = Date.now()): WorkcheckConfig {
     const config = WorkcheckConfig.parse(input);
+    const before = this.state(projectId);
+    const nextAt = !config.enabled ? null : before.config.enabled && before.config.every === config.every ? before.nextAt : nextRun({ kind: "hourly", every: config.every }, now);
     this.db(projectId)
-      .prepare("INSERT INTO plugin_workcheck_state (project_id, config_json) VALUES (?, ?) ON CONFLICT(project_id) DO UPDATE SET config_json = excluded.config_json")
-      .run(projectId, JSON.stringify(config));
+      .prepare("INSERT INTO plugin_workcheck_state (project_id, config_json, next_at) VALUES (?, ?, ?) ON CONFLICT(project_id) DO UPDATE SET config_json = excluded.config_json, next_at = excluded.next_at")
+      .run(projectId, JSON.stringify(config), nextAt);
     return config;
+  }
+
+  /** Moves the slot on before a check runs, so a slow or failed check is not run again by the next tick. */
+  setNextAt(projectId: string, nextAt: number | null): void {
+    this.ensure(projectId);
+    this.db(projectId).prepare("UPDATE plugin_workcheck_state SET next_at = ? WHERE project_id = ?").run(nextAt, projectId);
   }
 
   /** A check that is done with these facts: the watermark moves and they count as seen. */
@@ -80,6 +104,16 @@ export class WorkcheckState {
     this.db(projectId)
       .prepare("UPDATE plugin_workcheck_state SET last_check_at = ?, last_outcome = ?, last_detail = ? WHERE project_id = ?")
       .run(last.at, last.outcome, last.detail, projectId);
+  }
+
+  outstanding(projectId: string): Outstanding | null {
+    const row = this.db(projectId).prepare("SELECT outstanding_json FROM plugin_workcheck_state WHERE project_id = ?").get(projectId) as { outstanding_json: string | null } | undefined;
+    return row?.outstanding_json ? (JSON.parse(row.outstanding_json) as Outstanding) : null;
+  }
+
+  setOutstanding(projectId: string, outstanding: Outstanding | null): void {
+    this.ensure(projectId);
+    this.db(projectId).prepare("UPDATE plugin_workcheck_state SET outstanding_json = ? WHERE project_id = ?").run(outstanding && JSON.stringify(outstanding), projectId);
   }
 
   snooze(projectId: string, itemId: string, version: number, at = Date.now()): void {

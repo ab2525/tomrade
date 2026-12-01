@@ -15,11 +15,16 @@
     { "path": "../db" },
     { "path": "../dispatch" },
     { "path": "../domain" },
+    { "path": "../im" },
     { "path": "../inbox" },
+    { "path": "../ipc" },
     { "path": "../items" },
+    { "path": "../llm" },
     { "path": "../night-shift" },
     { "path": "../oplog" },
     { "path": "../pr-feedback" },
+    { "path": "../projects" },
+    { "path": "../schedules" },
     { "path": "../settings" },
     { "path": "../watchdog" }
   ]
