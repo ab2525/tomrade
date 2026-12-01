@@ -88,7 +88,9 @@ async function boot() {
     ios.set(id, io);
     return { close: () => {}, deliver: async d => { delivered.push(structuredClone(d)); return { messageId: d.replaceMessageId ?? `m-${delivered.length}` }; } };
   } };
-  world = await fresh({ plugins: [Tools, [Settings, { path: path.join(dir, "settings.json"), locale: "en" }], [Agent, { mediaDir: path.join(dir, "media") }], FakeCode, [Im, { pollMs: 10, retryMs: 10, progressMs: 100, sweepMs: 50 }]] });
+  world = await fresh({ plugins: [Tools, [Settings, { path: path.join(dir, "settings.json"), locale: "en" }], [Agent, { mediaDir: path.join(dir, "media") }], FakeCode] });
+  const imConfig = { pollMs: 10, retryMs: 10, progressMs: 100, sweepMs: 50 };
+  let imFork = world.ctx.plugin(Im, imConfig);
   cleanups.push(async () => { for (const r of world.ctx.agent.activeRuns()) world.ctx.agent.cancel(r.run.id); await expect.poll(() => world.ctx.agent.activeRuns().length).toBe(0); await world.ctx.fiber.dispose(); rmSync(dir, { recursive: true, force: true }); });
   world.ctx.agent.engine({ id: "test", title: "Test", author: "ai:test", available: async () => { if (probe.hold) await probe.hold; return { ok: true }; }, turn,
     picks: () => [{ key: "model", title: "Model", choices: [{ value: "fast" }, { value: "deep", label: "Deep" }] }],
@@ -102,6 +104,13 @@ async function boot() {
   const item = world.ctx.items.create({ projectId: world.project.id, boardId: world.board.id, title: "Fix the login page", workType: "coding", status: "todo", by: "human" });
   ticket = item.key;
   const code = world.ctx.get("codeLink") as unknown as FakeCode;
+  /** The Im service goes down and comes back on the same hub db, as on an app restart. */
+  const restart = async () => {
+    ios.delete("bot");
+    await imFork.dispose();
+    imFork = world.ctx.plugin(Im, imConfig);
+    await expect.poll(() => ios.has("bot")).toBe(true);
+  };
   const receive = (e: ImInbound) => ios.get("bot")!.receive(e);
   const find = (match: RegExp) => delivered.filter(d => match.test(d.content.text)).at(-1);
   const said = async (match: RegExp) => { await expect.poll(() => find(match), { timeout: 5000 }).toBeDefined(); return find(match)!; };
@@ -112,7 +121,7 @@ async function boot() {
     await receive(act(`follow-${delivered.length}`, started.content.actions!.find(a => a.label === "Follow here")!.token));
     await said(/^Following .* here; its progress and questions come here\./);
   };
-  return { ...world, delivered, turns, code, item, receive, said, bound, probe, follow };
+  return { ...world, delivered, turns, code, item, receive, restart, said, bound, probe, follow };
 }
 
 const select = (els: ImElement[] | undefined, placeholder: string) => els?.find((e): e is Extract<ImElement, { type: "select" }> => e.type === "select" && e.placeholder === placeholder);
@@ -501,8 +510,40 @@ describe("a roundup that proposes tickets", () => {
       source: { connection: "bot", tenant: "team", conversation: "chat", actor: "owner" } }]);
     await w.follow();
     await press("again");
+    await w.said(/expired or isn't yours/);
+    const spent = () => w.delivered.filter(d => /expired or isn't yours/.test(d.content.text)).length;
+    expect(spent()).toBe(1);
     await press("skip", /^Not now$/);
-    await new Promise(r => setTimeout(r, 200));
+    await expect.poll(spent).toBe(2);
+    expect(w.code.starts).toHaveLength(1);
+  });
+
+  it("keeps its buttons working after the Im service restarts on the same hub db", async () => {
+    const w = await boot();
+    const { press } = await pressed(w, /^Start /);
+    await w.restart();
+    await press("go");
+    await w.said(/^Started .* with Test\./);
+    expect(w.code.starts).toHaveLength(1);
+  });
+
+  it("does not retire another offer of the same ticket, though its key starts with this one's", async () => {
+    const w = await boot();
+    await w.receive(say("hi", "hello"));
+    await w.said(/^re:hello$/);
+    expect(roundup(w, { key: "wc10", title: "Later" })).toBe(true);
+    expect(roundup(w)).toBe(true);
+    const first = await w.said(/^\*\*Workcheck\*\*/);
+    const later = await w.said(/^\*\*Later\*\*/);
+    await w.receive(act("skip", first.content.actions!.find(a => /^Not now$/.test(a.label))!.token));
+    await w.said(/I won't propose/);
+    // Retirement is what pruning reads: only wc1's two buttons are retired, wc10's stay live.
+    const retired = (offer: string) => w.ctx.im.store.all<{ value_json: string; retired: number }>("SELECT value_json, retired FROM plugin_im_actions WHERE question_id IN ('cmd:pick-start','cmd:pick-skip')")
+      .filter(r => JSON.parse(JSON.parse(r.value_json)).offer === offer).map(r => r.retired);
+    expect(retired("wc1")).toEqual([1, 1]);
+    expect(retired("wc10")).toEqual([0, 0]);
+    await w.receive(act("go", later.content.actions!.find(a => /^Start /.test(a.label))!.token));
+    await w.said(/^Started .* with Test\./);
     expect(w.code.starts).toHaveLength(1);
   });
 

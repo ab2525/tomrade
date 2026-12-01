@@ -1835,7 +1835,12 @@ export class Im extends Service {
     if (kind === "pick-start" || kind === "pick-skip") {
       const p = JSON.parse(value) as { projectId: string; itemId: string; key: string; status: string; expiresAt: number; offer: string };
       // The other button of this ticket in this roundup is spent too.
-      this.store.run("UPDATE plugin_im_actions SET retired = 1 WHERE binding_id = ? AND question_id IN ('cmd:pick-start','cmd:pick-skip') AND value_json LIKE ?", b.id, `%${p.itemId}%${p.offer}%`);
+      // Compared as parsed values: a LIKE would let offer wc1 retire wc10, and `_`/`%` in a key are wildcards. The value is stored JSON-encoded twice (offerValue).
+      for (const a of this.store.all<Action>("SELECT * FROM plugin_im_actions WHERE binding_id = ? AND question_id IN ('cmd:pick-start','cmd:pick-skip') AND retired = 0", b.id)) {
+        let same = false;
+        try { const q = JSON.parse(JSON.parse(a.value_json!)) as { itemId?: string; offer?: string }; same = q.itemId === p.itemId && q.offer === p.offer; } catch { /* not a proposal button */ }
+        if (same) this.store.run("UPDATE plugin_im_actions SET retired = 1 WHERE token = ?", a.token);
+      }
       if (kind === "pick-skip") {
         done(this.w("proposalSnoozed", { key: p.key }));
         this.home.emit("im/proposalDeclined", p.projectId, p.itemId, p.offer);
