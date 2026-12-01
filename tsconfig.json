@@ -161,6 +161,9 @@
       "path": "./packages/watchdog"
     },
     {
+      "path": "./packages/workcheck"
+    },
+    {
       "path": "./packages/roles"
     },
     {

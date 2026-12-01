@@ -1,0 +1,42 @@
+{
+  "name": "@tomradex/workcheck",
+  "private": true,
+  "license": "Apache-2.0",
+  "version": "0.0.0",
+  "type": "module",
+  "description": "Workcheck: gathers what changed in a project since the last check into a digest, with no model",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@tomradex/agent": "workspace:*",
+    "@tomradex/change-review": "workspace:*",
+    "@tomradex/code-link": "workspace:*",
+    "@tomradex/db": "workspace:*",
+    "@tomradex/dispatch": "workspace:*",
+    "@tomradex/domain": "workspace:*",
+    "@tomradex/inbox": "workspace:*",
+    "@tomradex/items": "workspace:*",
+    "@tomradex/night-shift": "workspace:*",
+    "@tomradex/oplog": "workspace:*",
+    "@tomradex/pr-feedback": "workspace:*",
+    "@tomradex/settings": "workspace:*",
+    "@tomradex/watchdog": "workspace:*",
+    "cordis": "4.0.0-rc.8",
+    "zod": "^4.4.3"
+  },
+  "devDependencies": {
+    "@tomradex/testkit": "workspace:*",
+    "@types/node": "^26.2.0",
+    "typescript": "^6.0.0"
+  }
+}
