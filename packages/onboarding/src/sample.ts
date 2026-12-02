@@ -415,7 +415,7 @@ This tour project never syncs — it is this computer's alone.
 2. Still on that computer, in Settings → **Devices**, turn on **Accept work from my other devices**. It is off until you do: it lets an agent run there and change code there, within the limits you set beside it.
 3. Back here, open a code ticket of a project both computers have and open its Start dialog: **Start**, or the arrow beside it → **Full settings…** once Start remembers how you last started. Under **Run on**, choose that computer, then **Send**.
 
-The agent there works on the ticket's own branch, with that computer's sign-in. The work comes back as commits and a pull request, and the ticket says where it runs. The free plan covers two computers.
+The agent there works on the ticket's own branch, with that computer's sign-in. The work comes back as commits and a pull request, and the ticket says where it runs. The free plan has no limit on computers.
 
 The Pomodoro example cannot be sent: this tour project lives on this computer alone.
 
@@ -706,7 +706,7 @@ const zh = (keys: LessonKeys): SampleWords => ({
 2. 还是在那台电脑上，在设置 → **设备** 里打开 **接受我其他设备派来的工作**。它默认关闭：打开就是允许智能体在那台电脑上运行、修改那里的代码，范围由旁边的限制决定。
 3. 回到这台电脑，打开一张两台电脑都有的项目里的代码工单，打开它的开工对话框：点 **开始**；如果「开始」已经记住了上次的选择，点它旁边的箭头 → **完整设置…**。在 **在哪台电脑上运行** 里选那台电脑，再点 **派给…**。
 
-那边的智能体用那台电脑自己的登录，在工单自己的分支上做。成果以提交和 PR 的形式回来，工单上会写明它在哪台电脑上运行。免费版最多两台电脑。
+那边的智能体用那台电脑自己的登录，在工单自己的分支上做。成果以提交和 PR 的形式回来，工单上会写明它在哪台电脑上运行。免费版不限电脑数量。
 
 番茄钟示例派不出去：这个入门项目只在这台电脑上。
 

@@ -388,7 +388,7 @@ it("removing this machine takes it out at once, and signing out takes it offline
   expect(a.cloud.devicesInfo()).toMatchObject({ state: "signed-out", devices: [] });
 });
 
-it("a third machine on the free plan has no place: it says so, lists the two that do, and its Hub still syncs", async () => {
+it("a third machine on a plan of two has no place: it says so, lists the two that do, and its Hub still syncs", async () => {
   cloud.plan = { plan: "free", limit: 2 };
   const a = await machine("mac-0001");
   await a.cloud.sync();

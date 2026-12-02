@@ -38,7 +38,7 @@ shell.openExternal = async () => {};
 const HOUR = 3_600_000;
 const ago = (ms) => new Date(Date.now() - ms).toISOString();
 
-/** Supabase Auth, the Hub RPCs and the account's machines, for whoever signed up last. The free plan: two computers. */
+/** Supabase Auth, the Hub RPCs and the account's machines, for whoever signed up last. A plan of two computers, to show the one past it. */
 async function fakeSupabase() {
   const state = {
     user: null, password: null, limit: 2,
@@ -231,7 +231,7 @@ const run = async () => {
   check("and lists no computer", (await cardIds()).length === 0);
   await shot("devices-01-signed-out");
 
-  // ── signed in, past the free plan's two computers ────────────────────
+  // ── signed in, past a plan of two computers ──────────────────────────
   await ctx.cloudHub.signUp("devices@example.test", "long enough", "en", true);
   check("a third computer is told it has no place", await until(`!!document.querySelector('[data-testid="devices-over-limit"]')`), await paneText());
   const over = await paneText();

@@ -377,8 +377,10 @@ export class Devices {
     const before = cache.data.device;
     if (result.state === "over_limit") {
       // Still owed, and still allowed back if it was removed: a place may open.
-      cache.data.device = { ...before, acked: null, removed: false, over: { limit: result.limit ?? FREE_DEVICE_LIMIT } };
-      if (result.plan) cache.data.plan = { id: result.plan, limit: result.limit ?? FREE_DEVICE_LIMIT };
+      // The account says how many it allows whenever it refuses one.
+      const limit = result.limit ?? 0;
+      cache.data.device = { ...before, acked: null, removed: false, over: { limit } };
+      if (result.plan) cache.data.plan = { id: result.plan, limit };
     } else {
       const removed = result.state === "removed";
       // A machine back after removal starts with nothing said about its work: the row was emptied.
