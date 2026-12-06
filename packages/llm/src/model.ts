@@ -1,6 +1,6 @@
 import type { z } from "zod";
 
-export type LlmRole = "worker";
+export type LlmRole = "worker" | "advisor";
 export type InputModality = "image" | "audio" | "video" | "pdf";
 export type OutputModality = "image" | "audio";
 export interface MediaData { mime: string; base64: string; name: string }
@@ -51,7 +51,7 @@ export interface ChatRequest {
   /** Media the reply should carry; only for a model whose capabilities list it in `mediaOutput`. An ordinary turn asks for none. */
   mediaOutput?: OutputModality[];
   /** Names a request to a batched model, which answers it once per key; other adapters ignore it. */
-  batch?: { key: string; purpose: string | null; source: string; title: string };
+  batch?: { key: string; purpose: string | null; source: string; title: string; role?: string };
 }
 
 export type StopReason = "end" | "tool_use" | "max_tokens" | "refusal";

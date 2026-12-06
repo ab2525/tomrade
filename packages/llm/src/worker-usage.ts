@@ -21,6 +21,8 @@ export interface WorkerCall extends WorkerSpend {
   /** The profile's or local agent's name when the call ran. */
   title: string;
   purpose: string | null;
+  /** The role the call asked for: "worker", "draft" or "advisor". */
+  role: string;
   ok: boolean;
   delivery: WorkerDelivery;
   /** How long the call took; absent for calls recorded before Tomrade timed them. */
@@ -109,7 +111,9 @@ export const WORKER_CALLS_MIGRATIONS = [
     up: `ALTER TABLE ${TABLE} ADD COLUMN duration_ms INTEGER`
   },
   // Version 5 is kept for the batch table.
-  { version: 4, up: `ALTER TABLE ${TABLE} ADD COLUMN delivery TEXT NOT NULL DEFAULT 'standard'` }
+  { version: 4, up: `ALTER TABLE ${TABLE} ADD COLUMN delivery TEXT NOT NULL DEFAULT 'standard'` },
+  // Version 7 is the batch table's role.
+  { version: 6, up: `ALTER TABLE ${TABLE} ADD COLUMN role TEXT NOT NULL DEFAULT 'worker'` }
 ];
 export const WORKER_CALLS_TABLES = { [TABLE]: { export: false as const } };
 
@@ -244,8 +248,8 @@ export class WorkerCallLog {
 
   record(call: WorkerCall): void {
     this.db
-      .prepare(`INSERT INTO ${TABLE} (at, source, title, purpose, input_tokens, cache_read_tokens, output_tokens, ok, duration_ms, delivery) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(call.at, call.source, call.title, call.purpose, call.inputTokens, call.cacheReadTokens, call.outputTokens, call.ok ? 1 : 0, call.durationMs ?? null, call.delivery);
+      .prepare(`INSERT INTO ${TABLE} (at, source, title, purpose, role, input_tokens, cache_read_tokens, output_tokens, ok, duration_ms, delivery) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(call.at, call.source, call.title, call.purpose, call.role, call.inputTokens, call.cacheReadTokens, call.outputTokens, call.ok ? 1 : 0, call.durationMs ?? null, call.delivery);
   }
 
   /** Today, the last seven days and the requested range, by source and purpose, most input first. */
