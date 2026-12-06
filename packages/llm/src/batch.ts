@@ -13,6 +13,8 @@ export const BATCH_POLL_MS = 60_000;
 const BATCH_MAX = 1_000;
 /** The API expires a batch after 24 hours; an hour more covers polling and clocks. */
 const ANSWER_WITHIN_MS = 25 * 3_600_000;
+/** The API keeps an ended batch's results this long; a row still open after it can no longer be collected. */
+const RESULTS_KEPT_MS = 29 * 86_400_000;
 const KEEP_MS = 7 * 86_400_000;
 const DAY_MS = 86_400_000;
 
@@ -158,8 +160,8 @@ export class BatchStore {
     for (const row of this.db.prepare(`SELECT * FROM ${TABLE} WHERE status = 'gathering'`).all() as Row[]) {
       if (!this.mine.has(row.key)) this.land(row, "canceled", "The app closed before the request was sent");
     }
-    this.expire();
-    this.schedulePoll();
+    // ask first: a batch that ended while the app was closed still has its answers
+    this.schedulePoll(0);
     this.cleanTimer = setInterval(() => this.clean(), DAY_MS);
     this.cleanTimer.unref?.();
   }
@@ -197,7 +199,7 @@ export class BatchStore {
     }
   }
 
-  private schedulePoll(): void {
+  private schedulePoll(delay = BATCH_POLL_MS): void {
     if (this.pollTimer || this.closed) return;
     if (!this.db.prepare(`SELECT 1 FROM ${TABLE} WHERE status = 'submitted' LIMIT 1`).get()) return;
     this.pollTimer = setTimeout(() => {
@@ -205,12 +207,11 @@ export class BatchStore {
         this.pollTimer = undefined;
         this.schedulePoll();
       });
-    }, BATCH_POLL_MS);
+    }, delay);
     this.pollTimer.unref?.();
   }
 
   private async poll(): Promise<void> {
-    this.expire();
     const open = this.db.prepare(`SELECT DISTINCT batch_id AS batchId, profile_id AS profileId FROM ${TABLE} WHERE status = 'submitted'`).all() as { batchId: string; profileId: string }[];
     for (const { batchId, profileId } of open) {
       // a profile that is gone leaves its rows to expire
@@ -228,11 +229,13 @@ export class BatchStore {
         this.deps.warn(`batch ${batchId} not collected: ${errorMessage(err)}`);
       }
     }
+    if (!this.closed) this.expire();
   }
 
+  /** The API's own expiry comes back as a result; this only gives up on rows whose results are no longer kept. */
   private expire(): void {
-    const old = this.db.prepare(`SELECT * FROM ${TABLE} WHERE status = 'submitted' AND created_at < ?`).all(Date.now() - ANSWER_WITHIN_MS) as Row[];
-    for (const row of old) this.land(row, "expired", "No answer within 25 hours");
+    const old = this.db.prepare(`SELECT * FROM ${TABLE} WHERE status = 'submitted' AND created_at < ?`).all(Date.now() - RESULTS_KEPT_MS) as Row[];
+    for (const row of old) this.land(row, "expired", "Not collected within 29 days");
   }
 
   private clean(): void {

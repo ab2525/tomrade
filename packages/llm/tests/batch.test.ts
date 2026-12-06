@@ -205,3 +205,30 @@ it("after a restart: polls submitted rows, tells a landed row, and cancels what 
   expect(again.landed.map((l) => l.key)).toEqual(["open"]);
   await again.ctx.fiber.dispose();
 });
+
+it("reopened days after submit: collects the answer that landed, and expires only past the 29 days results are kept", async () => {
+  const { api, finish } = fakeApi();
+  const before = await start(api);
+  const stop = new AbortController();
+  stop.abort();
+  const away = (model: typeof before.model, key: string) => void textOf(model.chat(ask(key, key), stop.signal)).catch(() => null);
+  away(before.model, "weekend");
+  await vi.advanceTimersByTimeAsync(BATCH_GATHER_MS);
+  await before.ctx.fiber.dispose();
+
+  vi.setSystemTime(Date.now() + 3 * 86_400_000);
+  finish(1);
+  const monday = await start(api);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(monday.landed).toEqual([{ key: "weekend", purpose: "inbox", outcome: "succeeded" }]);
+  expect(await textOf(monday.model.chat(ask("weekend", "weekend")))).toBe("re: weekend");
+  away(monday.model, "forgotten");
+  await vi.advanceTimersByTimeAsync(BATCH_GATHER_MS);
+  await monday.ctx.fiber.dispose();
+
+  vi.setSystemTime(Date.now() + 30 * 86_400_000);
+  const later = await start(api);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(later.landed).toEqual([{ key: "forgotten", purpose: "inbox", outcome: "expired" }]);
+  await later.ctx.fiber.dispose();
+});
