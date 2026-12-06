@@ -87,7 +87,7 @@ async function start(opts: { batch?: boolean; worker?: string; standard?: string
   const calls = () => ctx.db.hub.prepare("SELECT ok, delivery FROM plugin_llm_worker_calls ORDER BY delivery").all() as { ok: number; delivery: string }[];
   const sources = () => ctx.db.hub.prepare("SELECT source, title, delivery FROM plugin_llm_worker_calls ORDER BY at, delivery").all() as { source: string; title: string; delivery: string }[];
   const row = (key: string) => ctx.db.hub.prepare("SELECT status FROM plugin_llm_batches WHERE key = ?").get(key) as { status: string } | undefined;
-  return { llm, standard, drafter, submits, finish, lend, lentAsked, calls, sources, row };
+  return { llm, standard, drafter, submits, finish, lend, lent, lentAsked, calls, sources, row };
 }
 
 const ask = { system: "s", user: "u", purpose: "inbox" as const, delivery: "batch" as const, key: "k" };
@@ -122,6 +122,35 @@ it("goes standard when the profile is not allowed, the worker is lent, or a pref
   preferred.lend();
   expect(await preferred.llm.completeJson(schema, { ...ask, preferEngine: "a" })).toEqual({ n: 2 });
   expect(preferred.submits).toHaveLength(0);
+});
+
+it("answers a batch ask with timeoutMs 0 that is not batched, through a model that honours the abort signal", async () => {
+  vi.useRealTimers();
+  const honouring = (model: FakeChatModel) => {
+    const chat = model.chat.bind(model);
+    model.chat = async function* (request, signal) {
+      await new Promise((r) => setTimeout(r, 20));
+      signal?.throwIfAborted();
+      yield* chat(request);
+    };
+  };
+  const quick = { ...ask, timeoutMs: 0 };
+
+  const unset = await start({ batch: false });
+  honouring(unset.standard);
+  expect(await unset.llm.completeJson(schema, quick)).toEqual({ n: 1 });
+
+  const lentWorker = await start({ worker: "lent:a" });
+  lentWorker.lend();
+  honouring(lentWorker.lent);
+  expect(await lentWorker.llm.completeJson(schema, quick)).toEqual({ n: 2 });
+
+  const preferred = await start();
+  preferred.lend();
+  honouring(preferred.lent);
+  expect(await preferred.llm.completeJson(schema, { ...quick, preferEngine: "a" })).toEqual({ n: 2 });
+  expect(preferred.submits).toHaveLength(0);
+  expect(preferred.lentAsked[0]?.batch).toBeUndefined();
 });
 
 it("with timeoutMs 0, enqueues the request and throws BatchPending without a failed worker call", async () => {

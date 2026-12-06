@@ -750,10 +750,12 @@ export class Llm extends Service implements LlmService {
     if (request.delivery === "batch" && !request.key) throw new LlmError("A batch request needs a key");
     const draft = request.role === "draft" ? this.draftProfile() : undefined;
     const agent = draft ? undefined : await this.preferredAgent(request);
+    // what every path that is not batched asks: no batch fields, and 0 ("don't wait for the batch") is no timeout of its own
+    const standard = request.delivery === "batch" ? { ...request, delivery: undefined, key: undefined, timeoutMs: request.timeoutMs || undefined } : request;
     let refusal: unknown;
     if (agent) {
       try {
-        return await this.askLent(agent, schema, request);
+        return await this.askLent(agent, schema, standard);
       } catch (err) {
         if (request.signal?.aborted) throw err;
         refusal = err;
@@ -765,26 +767,25 @@ export class Llm extends Service implements LlmService {
       if (agent) throw refusal;
       throw new LlmError(source.chosen ? source.reason : NO_PROFILE);
     }
-    if (source.kind === "lent" && source.insteadOf !== undefined) return this.askStandIn(source.lent, source.insteadOf, schema, request);
+    if (source.kind === "lent" && source.insteadOf !== undefined) return this.askStandIn(source.lent, source.insteadOf, schema, standard);
     // only a profile the person allowed, with nobody else preferred: a lent model has no batch API
     const batched = request.delivery === "batch" && request.key && !agent && source.kind === "profile" && source.profile.batch === true ? this.batched(source.profile.id) : undefined;
     const began = Date.now();
     try {
-      return await (source.kind === "lent" ? this.askLent(source.lent, schema, request) : batched ? this.askBatched(source.profile, batched, schema, request) : this.askProfile(source.profile, schema, request));
+      return await (source.kind === "lent" ? this.askLent(source.lent, schema, standard) : batched ? this.askBatched(source.profile, batched, schema, request) : this.askProfile(source.profile, schema, standard));
     } catch (err) {
       // an expired or errored batch request still gets an answer, asked as if it never was batched
       if (err instanceof BatchFailed && !request.signal?.aborted) {
-        // 0 meant "don't wait for the batch"; a standard answer is waited for
-        const timeoutMs = request.timeoutMs ? Math.max(0, request.timeoutMs - (Date.now() - began)) : undefined;
-        return this.completeJson(schema, { ...request, delivery: undefined, key: undefined, timeoutMs });
+        const timeoutMs = standard.timeoutMs === undefined ? undefined : Math.max(0, standard.timeoutMs - (Date.now() - began));
+        return this.completeJson(schema, { ...standard, timeoutMs });
       }
       // the draft profile is the person's pick for this work: no stand-in, and the worker is not cooled for it
       if (err instanceof NotAModelFailure || request.signal?.aborted || draft) throw err;
       if (source.kind === "profile") this.cooling.set(testKey(source.profile), { until: Date.now() + WORKER_COOLDOWN_MS, why: err });
       const standIn = await this.readyLent(agent, source.kind === "lent" ? source.lent : undefined);
       if (!standIn) throw err;
-      const left = request.timeoutMs === undefined ? {} : { timeoutMs: Math.max(0, request.timeoutMs - (Date.now() - began)) };
-      return this.askStandIn(standIn, err, schema, { ...request, ...left });
+      const left = standard.timeoutMs === undefined ? {} : { timeoutMs: Math.max(0, standard.timeoutMs - (Date.now() - began)) };
+      return this.askStandIn(standIn, err, schema, { ...standard, ...left });
     }
   }
 
