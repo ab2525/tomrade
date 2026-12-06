@@ -24,6 +24,8 @@ export const BATCHES_MIGRATION = {
   up: `CREATE TABLE ${TABLE} (key TEXT PRIMARY KEY, custom_id TEXT NOT NULL, request_hash TEXT NOT NULL, profile_id TEXT NOT NULL, source TEXT NOT NULL, title TEXT NOT NULL, purpose TEXT, batch_id TEXT, status TEXT NOT NULL, result_json TEXT, created_at INTEGER NOT NULL, landed_at INTEGER, collected_at INTEGER);
        CREATE INDEX ${TABLE}_status ON ${TABLE} (status)`
 };
+// Version 6 belongs to the worker calls' role.
+export const BATCHES_ROLE_MIGRATION = { version: 7, up: `ALTER TABLE ${TABLE} ADD COLUMN role TEXT NOT NULL DEFAULT 'worker'` };
 export const BATCHES_TABLES = { [TABLE]: { export: false as const } };
 
 /** A batched request's answer landed with nobody in this process waiting: ask again with the same key to collect it. */
@@ -49,6 +51,7 @@ interface Row {
   source: string;
   title: string;
   purpose: string | null;
+  role: string;
   batch_id: string | null;
   status: "gathering" | "submitted" | BatchOutcome;
   result_json: string | null;
@@ -88,11 +91,11 @@ export class BatchStore {
 
   /** Adds a request to its profile's next batch. */
   add(profileId: string, api: BatchApi, request: ChatRequest & { batch: NonNullable<ChatRequest["batch"]> }, hash: string): void {
-    const { key, purpose, source, title } = request.batch;
+    const { key, purpose, source, title, role } = request.batch;
     const customId = createHash("sha256").update(key).digest("base64url");
     this.db
-      .prepare(`INSERT INTO ${TABLE} (key, custom_id, request_hash, profile_id, source, title, purpose, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'gathering', ?)`)
-      .run(key, customId, hash, profileId, source, title, purpose, Date.now());
+      .prepare(`INSERT INTO ${TABLE} (key, custom_id, request_hash, profile_id, source, title, purpose, role, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'gathering', ?)`)
+      .run(key, customId, hash, profileId, source, title, purpose, role ?? "worker", Date.now());
     this.mine.add(key);
     let gatherer = this.gatherers.get(profileId);
     if (!gatherer) {
@@ -254,7 +257,7 @@ export class BatchStore {
       }
     }
     try {
-      this.deps.calls.record({ at, source: row.source, title: row.title, purpose: row.purpose, ...spent, ok: outcome === "succeeded", delivery: "batch", durationMs: at - row.created_at });
+      this.deps.calls.record({ at, source: row.source, title: row.title, purpose: row.purpose, role: row.role, ...spent, ok: outcome === "succeeded", delivery: "batch", durationMs: at - row.created_at });
     } catch (err) {
       this.deps.warn(`worker usage not recorded: ${errorMessage(err)}`);
     }

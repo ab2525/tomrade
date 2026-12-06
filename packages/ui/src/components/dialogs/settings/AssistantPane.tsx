@@ -23,7 +23,7 @@ import { McpLinkSection } from "../McpLinkSection";
 import { ProfileForm, SearchRouteLine, providerOf } from "./ModelProfiles";
 import { PickSelect } from "~/components/ui/pick-select";
 import { ScopeTag } from "./ScopeTag";
-import { DraftRole, withRole, withoutProfile } from "./DraftRole";
+import { AdvisorRole, DraftRole, withRole, withoutProfile } from "./DraftRole";
 
 // The app's own presets keep their translated names; a provider's other presets show the title it gives.
 const PRESET_TITLES: Record<string, MessageKey> = {
@@ -36,7 +36,7 @@ const PRESET_TITLES: Record<string, MessageKey> = {
   ollama: "settingsDialog.presetOllama"
 };
 
-const EMPTY_MODELS: ModelsSettings = { profiles: [], roles: { worker: "", draft: "" } };
+const EMPTY_MODELS: ModelsSettings = { profiles: [], roles: { worker: "", draft: "", advisor: "" } };
 // LENT_WORKER in @tomradex/llm: roles.worker naming a signed-in local agent
 const LENT_WORKER = "lent:";
 const EMPTY_AGENT: AgentSettings = { defaultEngine: "tomrade", confirmWritesOver: 0, resumeAfterLimit: true, maxRunMinutes: 15, engines: {}, playbookChoices: {} };
@@ -298,6 +298,7 @@ function WorkerRole({ models, onSave }: { models: ModelsSettings; onSave: (next:
         )}
       </div>
       <DraftRole models={models} onSave={onSave} />
+      <AdvisorRole models={models} onSave={onSave} />
     </div>
   );
 }
