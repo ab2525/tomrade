@@ -414,10 +414,6 @@ async function collectWithin(
   }
 }
 
-/**
- * `model` asked under `batch`, its wait for the answer ending in BatchPending after `timeoutMs` (0: once the
- * request is enqueued). Usage is left out: the poller recorded it when the answer landed.
- */
 /** `model` asked `stored` in place of the request completeJson built; completeJson opens with one user message, and a repair round adds its own after it. */
 function pinnedTo(model: ChatModel, stored: () => BatchRequest | undefined): ChatModel {
   return {
@@ -429,6 +425,10 @@ function pinnedTo(model: ChatModel, stored: () => BatchRequest | undefined): Cha
   };
 }
 
+/**
+ * `model` asked under `batch`, its wait for the answer ending in BatchPending after `timeoutMs` (0: once the
+ * request is enqueued). Usage is left out: the poller recorded it when the answer landed.
+ */
 function batchRound(model: BatchedModel, batch: NonNullable<ChatRequest["batch"]>, timeoutMs: number | undefined): ChatModel {
   return {
     capabilities: model.capabilities,
