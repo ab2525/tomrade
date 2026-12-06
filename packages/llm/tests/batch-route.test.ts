@@ -11,7 +11,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { Db } from "@tomradex/db";
 import { Settings } from "@tomradex/settings";
-import { BATCH_GATHER_MS, BATCH_POLL_MS, BatchPending, FakeChatModel, Llm, MODELS_SECTION, type BatchApi, type BatchOutcome, type ChatEvent, type ChatRequest, type ModelProviderSpec } from "@tomradex/llm";
+import { BATCH_GATHER_MS, BATCH_POLL_MS, BatchPending, FakeChatModel, Llm, MODELS_SECTION, type BatchApi, type BatchOutcome, type ChatEvent, type ChatModel, type ChatRequest, type ModelProviderSpec } from "@tomradex/llm";
 
 type Result = { customId: string; outcome: BatchOutcome; events: ChatEvent[] };
 
@@ -52,7 +52,7 @@ afterEach(() => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-async function start(opts: { batch?: boolean; worker?: string; standard?: string; draft?: string } = {}) {
+async function start(opts: { batch?: boolean; worker?: string; standard?: string; draft?: string; advisor?: string } = {}) {
   const { api, submits, finish } = fakeApi();
   const standard = new FakeChatModel(() => ({ text: opts.standard ?? '{"n":1}' }));
   const drafter = new FakeChatModel(() => ({ text: '{"n":3}' }));
@@ -79,15 +79,16 @@ async function start(opts: { batch?: boolean; worker?: string; standard?: string
   llm.registerProvider(provider);
   const profile = { id: "p", title: "Batchy", provider: "fake", apiKey: "", model: "m1", ...(opts.batch === false ? {} : { batch: true }) };
   const drafty = { id: "d", title: "Drafty", provider: "fake", apiKey: "", model: "m2", batch: true };
-  ctx.settings.set({ ...ctx.settings.get(), models: { profiles: opts.draft === undefined ? [profile] : [profile, drafty], roles: { worker: opts.worker ?? "", ...(opts.draft === undefined ? {} : { draft: opts.draft }) } } });
+  ctx.settings.set({ ...ctx.settings.get(), models: { profiles: opts.draft === undefined && opts.advisor === undefined ? [profile] : [profile, drafty], roles: { worker: opts.worker ?? "", ...(opts.draft === undefined ? {} : { draft: opts.draft }), ...(opts.advisor === undefined ? {} : { advisor: opts.advisor }) } } });
   ctx.emit("app/started");
   const lentAsked: ChatRequest[] = [];
   const lent = new FakeChatModel((r) => (lentAsked.push(r), { text: '{"n":2}' }));
   const lend = () => llm.lend({ id: "a", title: "Agent A", ready: async () => true, model: lent });
   const calls = () => ctx.db.hub.prepare("SELECT ok, delivery FROM plugin_llm_worker_calls ORDER BY delivery").all() as { ok: number; delivery: string }[];
   const sources = () => ctx.db.hub.prepare("SELECT source, title, delivery FROM plugin_llm_worker_calls ORDER BY at, delivery").all() as { source: string; title: string; delivery: string }[];
+  const roles = () => ctx.db.hub.prepare("SELECT source, role FROM plugin_llm_worker_calls ORDER BY at").all() as { source: string; role: string }[];
   const row = (key: string) => ctx.db.hub.prepare("SELECT status FROM plugin_llm_batches WHERE key = ?").get(key) as { status: string } | undefined;
-  return { llm, standard, drafter, submits, finish, lend, lentAsked, calls, sources, row };
+  return { llm, standard, drafter, submits, finish, lend, lentAsked, calls, sources, roles, row };
 }
 
 const ask = { system: "s", user: "u", purpose: "inbox" as const, delivery: "batch" as const, key: "k" };
@@ -98,7 +99,7 @@ it("sends a batch call from a profile allowed to batch through its batch API", a
   const answer = t.llm.completeJson(schema, ask);
   await vi.advanceTimersByTimeAsync(BATCH_GATHER_MS);
   expect(t.submits).toHaveLength(1);
-  expect(t.submits[0]![0]!.request.batch).toEqual({ key: "k", purpose: "inbox", source: "profile:p", title: "Batchy" });
+  expect(t.submits[0]![0]!.request.batch).toEqual({ key: "k", purpose: "inbox", source: "profile:p", title: "Batchy", role: "worker" });
   t.finish(1, '{"n":7}');
   await vi.advanceTimersByTimeAsync(BATCH_POLL_MS);
   expect(await answer).toEqual({ n: 7 });
@@ -179,7 +180,7 @@ it("sends a draft call to the draft profile: batch, its repair and its standard 
 
   const answer = t.llm.completeJson(schema, { ...draftAsk, preferEngine: "a" });
   await vi.advanceTimersByTimeAsync(BATCH_GATHER_MS);
-  expect(t.submits[0]![0]!.request.batch).toEqual({ key: "k", purpose: "inbox", source: "profile:d", title: "Drafty" });
+  expect(t.submits[0]![0]!.request.batch).toEqual({ key: "k", purpose: "inbox", source: "profile:d", title: "Drafty", role: "draft" });
   t.finish(1, "not json");
   await vi.advanceTimersByTimeAsync(BATCH_POLL_MS);
   expect(await answer).toEqual({ n: 3 });
@@ -217,7 +218,7 @@ it("treats a draft call as a worker call when roles.draft is empty or names a de
     expect(await t.llm.workerBatches("draft")).toBe(true);
     const answer = t.llm.completeJson(schema, draftAsk);
     await vi.advanceTimersByTimeAsync(BATCH_GATHER_MS);
-    expect(t.submits[0]![0]!.request.batch).toMatchObject({ source: "profile:p", title: "Batchy" });
+    expect(t.submits[0]![0]!.request.batch).toMatchObject({ source: "profile:p", title: "Batchy", role: "draft" });
     t.finish(1, '{"n":7}');
     await vi.advanceTimersByTimeAsync(BATCH_POLL_MS);
     expect(await answer).toEqual({ n: 7 });
@@ -226,5 +227,34 @@ it("treats a draft call as a worker call when roles.draft is empty or names a de
 });
 
 it("loads saved roles without a draft as the worker's", () => {
-  expect(MODELS_SECTION.schema.parse({ roles: { worker: "p" } }).roles).toEqual({ worker: "p", draft: "" });
+  expect(MODELS_SECTION.schema.parse({ roles: { worker: "p" } }).roles).toEqual({ worker: "p", draft: "", advisor: "" });
+});
+
+const chatOnce = async (model: ChatModel) => {
+  for await (const event of model.chat({ system: "s", messages: [{ role: "user", content: "u" }] })) void event;
+};
+
+it("asks the advisor profile for an advisor call and for(\"advisor\"), recording the role", async () => {
+  const t = await start({ batch: false, advisor: "d" });
+  t.lend();
+  await chatOnce(t.llm.for("advisor"));
+  expect(t.drafter.requests).toHaveLength(1);
+  await chatOnce(t.llm.for("worker"));
+  expect(t.standard.requests).toHaveLength(1);
+  expect(await t.llm.completeJson(schema, { system: "s", user: "u", role: "advisor" })).toEqual({ n: 3 });
+  expect(await t.llm.completeJson(schema, { system: "s", user: "u" })).toEqual({ n: 1 });
+  expect(t.lentAsked).toHaveLength(0);
+  expect(t.roles()).toEqual([{ source: "profile:d", role: "advisor" }, { source: "profile:p", role: "worker" }]);
+});
+
+it("falls back to the worker for an advisor call when roles.advisor is empty or names a deleted profile", async () => {
+  for (const advisor of ["", "gone"]) {
+    // the worker is the second profile, so the fallback is the worker and not merely the first profile
+    const t = await start({ batch: false, advisor, worker: "d" });
+    await chatOnce(t.llm.for("advisor"));
+    expect(t.drafter.requests).toHaveLength(1);
+    expect(await t.llm.completeJson(schema, { system: "s", user: "u", role: "advisor" })).toEqual({ n: 3 });
+    expect(t.standard.requests).toHaveLength(0);
+    expect(t.roles()).toEqual([{ source: "profile:d", role: "advisor" }]);
+  }
 });
