@@ -87,7 +87,8 @@ async function start(opts: { batch?: boolean; worker?: string; standard?: string
   const calls = () => ctx.db.hub.prepare("SELECT ok, delivery FROM plugin_llm_worker_calls ORDER BY delivery").all() as { ok: number; delivery: string }[];
   const sources = () => ctx.db.hub.prepare("SELECT source, title, delivery FROM plugin_llm_worker_calls ORDER BY at, delivery").all() as { source: string; title: string; delivery: string }[];
   const row = (key: string) => ctx.db.hub.prepare("SELECT status FROM plugin_llm_batches WHERE key = ?").get(key) as { status: string } | undefined;
-  return { llm, standard, drafter, submits, finish, lend, lentAsked, calls, sources, row };
+  const setProfile = (change: Partial<typeof profile>) => ctx.settings.set({ ...ctx.settings.get(), models: { ...ctx.settings.get().models, profiles: [{ ...profile, ...change }] } });
+  return { llm, standard, drafter, submits, finish, lend, lentAsked, calls, sources, row, setProfile };
 }
 
 const ask = { system: "s", user: "u", purpose: "inbox" as const, delivery: "batch" as const, key: "k" };
@@ -160,6 +161,47 @@ it("leaves the profile un-cooled after BatchPending, so the next standard call i
   await expect(t.llm.completeJson(schema, { ...ask, timeoutMs: 0 })).rejects.toBeInstanceOf(BatchPending);
   expect(await t.llm.completeJson(schema, { system: "s", user: "u" })).toEqual({ n: 1 });
   expect(t.lentAsked).toHaveLength(0);
+});
+
+const userOf = (r: ChatRequest) => (r.messages[0]!.content[0] as { text: string }).text;
+
+it("collects a landed answer whatever the prompt is now, and repairs it from the prompt it was asked with", async () => {
+  const t = await start();
+  await expect(t.llm.completeJson(schema, { ...ask, timeoutMs: 0 })).rejects.toBeInstanceOf(BatchPending);
+  await vi.advanceTimersByTimeAsync(BATCH_GATHER_MS);
+  t.finish(1, "not json");
+  await vi.advanceTimersByTimeAsync(BATCH_POLL_MS);
+  expect(await t.llm.completeJson(schema, { ...ask, system: "s2", user: "u2" })).toEqual({ n: 1 });
+  expect(t.submits).toHaveLength(1);
+  const [repair] = t.standard.requests;
+  expect(repair!.system).toBe("s");
+  expect(repair!.messages.map((m) => m.role)).toEqual(["user", "assistant", "user"]);
+  expect(userOf(repair!)).toBe("u");
+});
+
+it("answers a failed batch request with a standard call on the prompt it was asked with", async () => {
+  const t = await start();
+  await expect(t.llm.completeJson(schema, { ...ask, timeoutMs: 0 })).rejects.toBeInstanceOf(BatchPending);
+  await vi.advanceTimersByTimeAsync(BATCH_GATHER_MS);
+  t.finish(1, "expired");
+  await vi.advanceTimersByTimeAsync(BATCH_POLL_MS);
+  expect(await t.llm.completeJson(schema, { ...ask, system: "s2", user: "u2" })).toEqual({ n: 1 });
+  const [fallback] = t.standard.requests;
+  expect([fallback!.system, userOf(fallback!)]).toEqual(["s", "u"]);
+});
+
+it.each([{ batch: false }, { model: "m9" }])("collects what was sent for after the profile changes (%o) instead of asking again", async (change) => {
+  const t = await start();
+  await expect(t.llm.completeJson(schema, { ...ask, timeoutMs: 0 })).rejects.toBeInstanceOf(BatchPending);
+  await vi.advanceTimersByTimeAsync(BATCH_GATHER_MS);
+  t.setProfile(change);
+  const answer = t.llm.completeJson(schema, ask);
+  t.finish(1, '{"n":7}');
+  await vi.advanceTimersByTimeAsync(BATCH_POLL_MS);
+  expect(await answer).toEqual({ n: 7 });
+  expect(await t.llm.completeJson(schema, ask)).toEqual({ n: 7 });
+  expect(t.submits).toHaveLength(1);
+  expect(t.standard.requests).toHaveLength(0);
 });
 
 it("refuses a batch call without a key", async () => {

@@ -24,7 +24,12 @@ export const BATCHES_MIGRATION = {
   up: `CREATE TABLE ${TABLE} (key TEXT PRIMARY KEY, custom_id TEXT NOT NULL, request_hash TEXT NOT NULL, profile_id TEXT NOT NULL, source TEXT NOT NULL, title TEXT NOT NULL, purpose TEXT, batch_id TEXT, status TEXT NOT NULL, result_json TEXT, created_at INTEGER NOT NULL, landed_at INTEGER, collected_at INTEGER);
        CREATE INDEX ${TABLE}_status ON ${TABLE} (status)`
 };
+/** The request as it was queued, so a landed answer is collected, repaired and fallen back on whatever the caller asks next. */
+export const BATCHES_REQUEST_MIGRATION = { version: 6, up: `ALTER TABLE ${TABLE} ADD COLUMN request_json TEXT` };
 export const BATCHES_TABLES = { [TABLE]: { export: false as const } };
+
+/** What a batch row keeps of its request. */
+export type BatchRequest = Pick<ChatRequest, "system" | "systemTail" | "messages" | "maxTokens">;
 
 /** A batched request's answer landed with nobody in this process waiting: ask again with the same key to collect it. */
 export interface BatchLanded {
@@ -33,9 +38,9 @@ export interface BatchLanded {
   outcome: BatchOutcome;
 }
 
-/** The batch did not answer this request; the row is gone, so asking again sends it anew. */
+/** The batch did not answer this request; the row is gone, so asking again sends it anew. `request` is what was queued. */
 export class BatchFailed extends LlmError {
-  constructor(message: string, readonly outcome: Exclude<BatchOutcome, "succeeded">) {
+  constructor(message: string, readonly outcome: Exclude<BatchOutcome, "succeeded">, readonly request?: BatchRequest) {
     super(message);
     this.name = "BatchFailed";
   }
@@ -52,6 +57,7 @@ interface Row {
   batch_id: string | null;
   status: "gathering" | "submitted" | BatchOutcome;
   result_json: string | null;
+  request_json: string | null;
   created_at: number;
   landed_at: number | null;
 }
@@ -89,20 +95,26 @@ export class BatchStore {
   /** Adds a request to its profile's next batch. */
   add(profileId: string, api: BatchApi, request: ChatRequest & { batch: NonNullable<ChatRequest["batch"]> }, hash: string): void {
     const { key, purpose, source, title } = request.batch;
+    const { system, systemTail, messages, maxTokens } = request;
     const customId = createHash("sha256").update(key).digest("base64url");
     this.db
-      .prepare(`INSERT INTO ${TABLE} (key, custom_id, request_hash, profile_id, source, title, purpose, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'gathering', ?)`)
-      .run(key, customId, hash, profileId, source, title, purpose, Date.now());
+      .prepare(`INSERT INTO ${TABLE} (key, custom_id, request_hash, profile_id, source, title, purpose, status, request_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'gathering', ?, ?)`)
+      .run(key, customId, hash, profileId, source, title, purpose, JSON.stringify({ system, systemTail, messages, maxTokens } satisfies BatchRequest), Date.now());
     this.mine.add(key);
+    // the same key asked again with another prompt, or on another profile, replaces its entry
+    for (const g of this.gatherers.values()) g.entries = g.entries.filter((e) => e.key !== key);
     let gatherer = this.gatherers.get(profileId);
     if (!gatherer) {
       gatherer = { api, entries: [], timer: setTimeout(() => void this.submit(profileId), BATCH_GATHER_MS) };
       this.gatherers.set(profileId, gatherer);
     }
-    // the same key asked again with another prompt replaces its entry
-    gatherer.entries = gatherer.entries.filter((e) => e.key !== key);
     gatherer.entries.push({ key, customId, request });
     if (gatherer.entries.length >= BATCH_MAX) void this.submit(profileId);
+  }
+
+  /** The request `key` was queued with; undefined for a row from before it was kept. */
+  request(key: string): BatchRequest | undefined {
+    return requestOf(this.row(key));
   }
 
   delete(key: string): void {
@@ -117,7 +129,7 @@ export class BatchStore {
     }
     if (row.status === "gathering" || row.status === "submitted") throw new LlmError(`The batch request ${row.key} has not landed`);
     this.delete(row.key);
-    throw new BatchFailed(`The batch request ${row.status === "errored" ? "failed" : `was ${row.status}`}: ${row.result_json ?? row.status}`, row.status);
+    throw new BatchFailed(`The batch request ${row.status === "errored" ? "failed" : `was ${row.status}`}: ${row.result_json ?? row.status}`, row.status, requestOf(row));
   }
 
   /** The row once it lands. Rejects on abort (the row stays) or after `ms`. */
@@ -178,6 +190,7 @@ export class BatchStore {
     this.gatherers.delete(profileId);
     clearTimeout(gatherer.timer);
     const { entries } = gatherer;
+    if (!entries.length) return;
     try {
       const batchId = await gatherer.api.submit(entries.map(({ customId, request }) => ({ customId, request })));
       if (this.closed) return;
@@ -265,15 +278,18 @@ export class BatchStore {
   }
 }
 
+const requestOf = (row: Row | undefined): BatchRequest | undefined => (row?.request_json ? (JSON.parse(row.request_json) as BatchRequest) : undefined);
+
 /**
  * A profile's model answered through its batch API: half price, minutes to a
- * day later. Each request names a key; asking again with the same key and
- * prompt waits on, or collects, the one answer.
+ * day later. Each request names a key; asking again with the same key waits on,
+ * or collects, the one answer whatever the prompt is now: only one not yet sent
+ * is replaced by a changed prompt. A fresh answer needs a new key.
  */
 export class BatchedModel implements ChatModel {
   readonly capabilities: ChatCapabilities = { streaming: false, tools: true, json: false, answerWithinMs: ANSWER_WITHIN_MS };
 
-  /** `model` is the profile's model, so a profile switched to another one asks anew. */
+  /** `model` is the profile's model, so a request not yet sent goes to the one switched to. */
   constructor(
     private readonly api: BatchApi,
     private readonly profileId: string,
@@ -288,7 +304,7 @@ export class BatchedModel implements ChatModel {
     const { system, systemTail, messages, maxTokens } = request;
     const hash = createHash("sha256").update(JSON.stringify({ model: this.model, system, systemTail, messages, maxTokens })).digest("hex");
     let row = this.store.row(batch.key);
-    if (row && row.request_hash !== hash) {
+    if (row?.status === "gathering" && row.request_hash !== hash) {
       this.store.delete(batch.key);
       row = undefined;
     }

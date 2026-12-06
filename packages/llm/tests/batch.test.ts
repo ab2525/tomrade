@@ -104,7 +104,7 @@ it("gathers asks within two seconds into one submit, and hands each result to it
   expect(await Promise.all(answers)).toEqual(["re: a", "re: b", "re: c"]);
 });
 
-it("submits a key once, collects the stored answer after, and asks anew when the prompt changes", async () => {
+it("submits a key once, and collects the stored answer after, whatever the prompt is by then", async () => {
   const { api, submits, finish } = fakeApi();
   const { model, landed } = await start(api);
   const first = textOf(model.chat(ask("k", "hello")));
@@ -117,12 +117,25 @@ it("submits a key once, collects the stored answer after, and asks anew when the
   expect(submits).toHaveLength(1);
   expect(landed).toEqual([]);
 
-  const changed = textOf(model.chat(ask("k", "hello again")));
+  expect(await textOf(model.chat(ask("k", "hello again")))).toBe("re: hello");
+  expect(submits).toHaveLength(1);
+});
+
+it("keeps a submitted request when the prompt changes, and replaces one still gathering", async () => {
+  const { api, submits, finish } = fakeApi();
+  const { model } = await start(api);
+  const replaced = textOf(model.chat(ask("g", "first"))).catch((e: unknown) => e);
+  const latest = textOf(model.chat(ask("g", "second")));
+  const sent = textOf(model.chat(ask("s", "before")));
   await vi.advanceTimersByTimeAsync(BATCH_GATHER_MS);
-  expect(submits).toHaveLength(2);
-  finish(2);
+  expect(submits[0]!.map((e) => (e.request.messages[0]!.content[0] as { text: string }).text)).toEqual(["second", "before"]);
+  const later = textOf(model.chat(ask("s", "after")));
+  finish(1);
   await vi.advanceTimersByTimeAsync(BATCH_POLL_MS);
-  expect(await changed).toBe("re: hello again");
+  expect(await latest).toBe("re: second");
+  expect(await replaced).toBe("re: second");
+  expect([await sent, await later]).toEqual(["re: before", "re: before"]);
+  expect(submits).toHaveLength(1);
 });
 
 it("stops waiting on abort; the row lands later and is told", async () => {

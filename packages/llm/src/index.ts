@@ -20,7 +20,7 @@ import { guessFrom, keyHint, pickModel, type ModelListing, type ProviderPreset, 
 import { WORKER_CALLS_MIGRATIONS, WORKER_CALLS_TABLES, WorkerCallLog, emptyWorkerUsageSummary, type WorkerPurpose, type WorkerSpend, type WorkerUsageSummary } from "./worker-usage.js";
 import { REFUSED_MEDIA_MIGRATION, REFUSED_MEDIA_TABLES, RefusedMedia } from "./refused-media.js";
 import { KeptTests, testKey, type KeptTest } from "./kept-tests.js";
-import { BATCHES_MIGRATION, BATCHES_TABLES, BatchFailed, BatchStore, BatchedModel, type BatchLanded } from "./batch.js";
+import { BATCHES_MIGRATION, BATCHES_REQUEST_MIGRATION, BATCHES_TABLES, BatchFailed, BatchStore, BatchedModel, type BatchLanded, type BatchRequest } from "./batch.js";
 import { LLM_WORDS } from "./words.js";
 
 export * from "./model.js";
@@ -65,7 +65,7 @@ export interface CompletionRequest {
    * answer to land, 0 submits and returns, and a wait that ends unanswered throws BatchPending.
    */
   delivery?: "standard" | "batch";
-  /** Required with `delivery: "batch"`: asking again with the same key and prompt collects the one answer. */
+  /** Required with `delivery: "batch"`: asking again with the same key collects the one answer, whatever the prompt is now. */
   key?: string;
   /** "draft": the profile in `roles.draft` answers, with no agent or stand-in; unset or gone, the worker does. */
   role?: "draft";
@@ -418,6 +418,17 @@ async function collectWithin(
  * `model` asked under `batch`, its wait for the answer ending in BatchPending after `timeoutMs` (0: once the
  * request is enqueued). Usage is left out: the poller recorded it when the answer landed.
  */
+/** `model` asked `stored` in place of the request completeJson built; completeJson opens with one user message, and a repair round adds its own after it. */
+function pinnedTo(model: ChatModel, stored: () => BatchRequest | undefined): ChatModel {
+  return {
+    capabilities: model.capabilities,
+    chat(request, signal) {
+      const kept = stored();
+      return model.chat(kept ? { ...request, ...kept, messages: [...kept.messages, ...request.messages.slice(1)] } : request, signal);
+    }
+  };
+}
+
 function batchRound(model: BatchedModel, batch: NonNullable<ChatRequest["batch"]>, timeoutMs: number | undefined): ChatModel {
   return {
     capabilities: model.capabilities,
@@ -500,7 +511,7 @@ export class Llm extends Service implements LlmService {
     this.ctx.inject(["db"], (ctx) => {
       const dir = contract(ctx, "db")?.config.dir;
       this.keptTests.attach(dir && dir !== ":memory:" ? path.join(dir, "llm-tests.json") : null);
-      ctx.db.migrate("llm", [...WORKER_CALLS_MIGRATIONS, REFUSED_MEDIA_MIGRATION, BATCHES_MIGRATION], { scope: "hub", tables: { ...WORKER_CALLS_TABLES, ...REFUSED_MEDIA_TABLES, ...BATCHES_TABLES } });
+      ctx.db.migrate("llm", [...WORKER_CALLS_MIGRATIONS, REFUSED_MEDIA_MIGRATION, BATCHES_MIGRATION, BATCHES_REQUEST_MIGRATION], { scope: "hub", tables: { ...WORKER_CALLS_TABLES, ...REFUSED_MEDIA_TABLES, ...BATCHES_TABLES } });
       ctx.effect(() => {
         const calls = new WorkerCallLog(ctx.db.hub);
         const batches = new BatchStore(ctx.db.hub, { calls, apiOf: (id) => this.batchApiOf(id), emit: (landed) => this.ctx.emit("llm/batchLanded", landed), warn: (m) => this.ctx.logger.warn(m) });
@@ -748,6 +759,17 @@ export class Llm extends Service implements LlmService {
 
   async completeJson<T>(schema: z.ZodType<T>, request: CompletionRequest): Promise<T> {
     if (request.delivery === "batch" && !request.key) throw new LlmError("A batch request needs a key");
+    // an answer already sent for is collected, even with batch turned off, another worker, or another model since
+    const held = request.delivery === "batch" && request.key ? this.heldBatch(request.key) : undefined;
+    if (held) {
+      const began = Date.now();
+      try {
+        return await this.askBatched(held.profile, held.model, schema, request);
+      } catch (err) {
+        if (err instanceof BatchFailed && !request.signal?.aborted) return this.afterBatchFailed(err, began, schema, request);
+        throw err;
+      }
+    }
     const draft = request.role === "draft" ? this.draftProfile() : undefined;
     const agent = draft ? undefined : await this.preferredAgent(request);
     let refusal: unknown;
@@ -773,11 +795,7 @@ export class Llm extends Service implements LlmService {
       return await (source.kind === "lent" ? this.askLent(source.lent, schema, request) : batched ? this.askBatched(source.profile, batched, schema, request) : this.askProfile(source.profile, schema, request));
     } catch (err) {
       // an expired or errored batch request still gets an answer, asked as if it never was batched
-      if (err instanceof BatchFailed && !request.signal?.aborted) {
-        // 0 meant "don't wait for the batch"; a standard answer is waited for
-        const timeoutMs = request.timeoutMs ? Math.max(0, request.timeoutMs - (Date.now() - began)) : undefined;
-        return this.completeJson(schema, { ...request, delivery: undefined, key: undefined, timeoutMs });
-      }
+      if (err instanceof BatchFailed && !request.signal?.aborted) return this.afterBatchFailed(err, began, schema, request);
       // the draft profile is the person's pick for this work: no stand-in, and the worker is not cooled for it
       if (err instanceof NotAModelFailure || request.signal?.aborted || draft) throw err;
       if (source.kind === "profile") this.cooling.set(testKey(source.profile), { until: Date.now() + WORKER_COOLDOWN_MS, why: err });
@@ -786,6 +804,25 @@ export class Llm extends Service implements LlmService {
       const left = request.timeoutMs === undefined ? {} : { timeoutMs: Math.max(0, request.timeoutMs - (Date.now() - began)) };
       return this.askStandIn(standIn, err, schema, { ...request, ...left });
     }
+  }
+
+  /** The profile and batched model of a row sent for under `key`; one still gathering is not held. */
+  private heldBatch(key: string): { profile: ModelProfile; model: BatchedModel } | undefined {
+    const row = this.batches?.row(key);
+    if (!row || row.status === "gathering") return undefined;
+    const profile = this.models().profiles.find((p) => p.id === row.profile_id);
+    const model = profile && this.batched(profile.id);
+    return profile && model ? { profile, model } : undefined;
+  }
+
+  /** An expired or errored batch request still gets an answer to what was queued, asked as if it never was batched. */
+  private afterBatchFailed<T>(err: BatchFailed, began: number, schema: z.ZodType<T>, request: CompletionRequest): Promise<T> {
+    // 0 meant "don't wait for the batch"; a standard answer is waited for
+    const timeoutMs = request.timeoutMs ? Math.max(0, request.timeoutMs - (Date.now() - began)) : undefined;
+    const kept = err.request;
+    const user = kept?.messages.length === 1 ? kept.messages[0]!.content.map((c) => (c.type === "text" ? c.text : "")).join("") : undefined;
+    const prompt = kept && user !== undefined ? { system: kept.system, user, maxTokens: kept.maxTokens } : {};
+    return this.completeJson(schema, { ...request, ...prompt, delivery: undefined, key: undefined, timeoutMs });
   }
 
   private askProfile<T>(profile: ModelProfile, schema: z.ZodType<T>, request: CompletionRequest): Promise<T> {
@@ -810,7 +847,8 @@ export class Llm extends Service implements LlmService {
     const round = batchRound(model, { key: request.key!, purpose: request.purpose ?? null, source, title }, request.timeoutMs);
     const standard = this.standardOf(profile, request);
     let repaired = false;
-    const repairModel: ChatModel = { capabilities: standard.capabilities, chat: (r, s) => ((repaired = true), standard.chat(r, s)) };
+    const pinned = pinnedTo(standard, () => this.batches?.request(request.key!));
+    const repairModel: ChatModel = { capabilities: standard.capabilities, chat: (r, s) => ((repaired = true), pinned.chat(r, s)) };
     // the landing deadline lives in the batch round; the repair round is a standard call of its own
     return this.tallied(source, title, request, (spent) => completeJson(round, schema, { ...request, timeoutMs: undefined }, workerLabel(profile), spent, { repairModel }), () => repaired);
   }
