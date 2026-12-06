@@ -1,6 +1,6 @@
 /**
- * The Message Batches path: the chat's request without streaming, cached for
- * an hour, and each finished reply turned back into the chat's own events.
+ * The Message Batches path: the chat's request without streaming or cache
+ * markers, and each finished reply turned back into the chat's own events.
  */
 import Anthropic from "@anthropic-ai/sdk";
 import { afterEach, expect, it, vi } from "vitest";
@@ -22,7 +22,7 @@ const message = (text: string) => ({
   content: [{ type: "thinking", thinking: "hm", signature: "s" }, { type: "text", text, citations: null }, { type: "tool_use", id: "t1", name: "lookup", input: { q: "x" } }]
 });
 
-it("submits each request without stream, with one-hour cache markers", async () => {
+it("submits each request without stream or cache markers", async () => {
   const create = vi.spyOn(Batches, "create").mockResolvedValue({ id: "batch_1" } as never);
   const id = await api().submit([{ customId: "a", request: { system: "stable", messages: [userMessage("hi")] } }]);
   expect(id).toBe("batch_1");
@@ -30,8 +30,9 @@ it("submits each request without stream, with one-hour cache markers", async () 
   expect(requests[0]!.custom_id).toBe("a");
   const params = requests[0]!.params as unknown as Record<string, unknown>;
   expect(params).not.toHaveProperty("stream");
-  expect(params.system).toEqual([{ type: "text", text: "stable", cache_control: { type: "ephemeral", ttl: "1h" } }]);
-  expect((params.messages as { content: Record<string, unknown>[] }[])[0]!.content[0]).toMatchObject({ text: "hi", cache_control: { type: "ephemeral", ttl: "1h" } });
+  expect(params.system).toEqual([{ type: "text", text: "stable" }]);
+  expect((params.messages as { content: Record<string, unknown>[] }[])[0]!.content[0]).toEqual({ type: "text", text: "hi" });
+  expect(JSON.stringify(params)).not.toContain("cache_control");
 });
 
 it("refuses web search and media the profile does not take before sending", async () => {

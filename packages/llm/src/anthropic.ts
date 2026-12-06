@@ -67,7 +67,7 @@ const TRANSIENT = new Set([408, 409, 429, 500, 502, 503, 504, 529]);
 const stopOf = (reason: string | null | undefined): StopReason =>
   reason === "tool_use" ? "tool_use" : reason === "max_tokens" ? "max_tokens" : reason === "refusal" ? "refusal" : "end";
 
-type CacheMarker = { type: "ephemeral"; ttl?: "1h" };
+type CacheMarker = { type: "ephemeral" };
 
 const mediaOf = (config: AnthropicConfig) =>
   inputMimes(config.inputModalities ?? ["image", "pdf"]).filter(mime => mime.startsWith("image/") || mime === "application/pdf");
@@ -80,9 +80,12 @@ function refuseMedia(config: AnthropicConfig, request: ChatRequest): void {
   }
 }
 
-/** One Messages request, without `stream`: the streaming chat and a batch entry send the same body. */
-function paramsOf(config: AnthropicConfig, request: ChatRequest, messages: unknown[], opts: { ttl?: "1h" } = {}): Anthropic.MessageCreateParamsNonStreaming {
-  const marker: CacheMarker = opts.ttl ? { type: "ephemeral", ttl: opts.ttl } : { type: "ephemeral" };
+/**
+ * One Messages request, without `stream`: the streaming chat and a batch entry send the same body.
+ * Batch entries go unmarked (`cache: false`): they share no prefix, so a cache write would never be read.
+ */
+function paramsOf(config: AnthropicConfig, request: ChatRequest, messages: unknown[], opts: { cache?: boolean } = {}): Anthropic.MessageCreateParamsNonStreaming {
+  const marker: CacheMarker | undefined = opts.cache === false ? undefined : { type: "ephemeral" };
   const choice = request.toolChoice;
   const search = !!request.webSearch && searchesNatively(config);
   const tools: unknown[] = [
@@ -94,8 +97,8 @@ function paramsOf(config: AnthropicConfig, request: ChatRequest, messages: unkno
     max_tokens: request.maxTokens ?? 16000,
     // The cached prefix is the stable system text; what changes between turns follows it uncached,
     // and the last message is marked too, so the conversation so far is read from the cache next turn.
-    system: [{ type: "text", text: request.system, cache_control: marker }, ...(request.systemTail ? [{ type: "text" as const, text: request.systemTail }] : [])],
-    messages: markedLast(messages, marker) as Anthropic.MessageParam[],
+    system: [{ type: "text", text: request.system, ...(marker ? { cache_control: marker } : {}) }, ...(request.systemTail ? [{ type: "text" as const, text: request.systemTail }] : [])],
+    messages: (marker ? markedLast(messages, marker) : messages) as Anthropic.MessageParam[],
     ...(tools.length
       ? {
           tools: tools as Anthropic.ToolUnion[],
@@ -246,7 +249,7 @@ export class AnthropicBatchApi implements BatchApi {
       refuseMedia(this.config, request);
     }
     const batch = await this.client.messages.batches.create({
-      requests: entries.map((e) => ({ custom_id: e.customId, params: paramsOf(this.config, e.request, toMessages(e.request), { ttl: "1h" }) }))
+      requests: entries.map((e) => ({ custom_id: e.customId, params: paramsOf(this.config, e.request, toMessages(e.request), { cache: false }) }))
     });
     return batch.id;
   }
