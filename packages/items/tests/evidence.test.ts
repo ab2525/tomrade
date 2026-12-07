@@ -100,3 +100,15 @@ it("lets a verdict be changed: changes requested can still be accepted, and a do
   expect(updated.evidence.reviews.map(r => r.decision)).toEqual(["changes-requested"]);
   await ctx.fiber.dispose();
 });
+
+it("records an acceptance the person let something else give as its own, and still refuses an agent closing a delivery by hand", async () => {
+  const { items, project, board } = await fresh();
+  const item = items.create({ projectId: project.id, boardId: board.id, title: "Write the handout", workType: "general", by: "human" });
+  let updated = items.submitDelivery(project.id, item.id, { report: "Written." }, "ai:agent");
+  expect(() => items.update(project.id, item.id, { status: "done" }, "ai:agent")).toThrow();
+  updated = items.reviewDelivery(project.id, item.id, { submissionId: updated.evidence.submissions[0]!.id, decision: "accepted", comment: "Every criterion met." }, updated.version, "ai:night-shift");
+  expect(updated).toMatchObject({ status: "done", updatedBy: "ai:night-shift", evidence: { reviews: [{ decision: "accepted", reviewedBy: "ai:night-shift", comment: "Every criterion met." }] } });
+  // the person can still take it back
+  updated = items.reviewDelivery(project.id, item.id, { submissionId: updated.evidence.submissions[0]!.id, decision: "changes-requested" }, updated.version);
+  expect(updated).toMatchObject({ status: "doing", evidence: { reviews: [{ decision: "changes-requested", reviewedBy: "human" }] } });
+});

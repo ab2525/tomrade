@@ -1,12 +1,12 @@
 import { expect, it } from "vitest";
-import { Judgement, renderBrief, type Delivery } from "../src/brief.js";
+import { Judgement, approveUser, leftToPerson, renderBrief, type Delivery } from "../src/brief.js";
 import type { NightShiftTicketView, NightShiftView } from "../src/service.js";
 import { NIGHT_SHIFT_WORDS } from "../src/words.js";
 
 const w = NIGHT_SHIFT_WORDS("en");
 const ticket = (key: string, state: NightShiftTicketView["state"], note: string | null = null): NightShiftTicketView => ({ itemId: key, key, title: `Do ${key}`, state, why: null, note, threadId: null, branch: null, startedAt: 0, nudgedAt: 0, resumes: 0, limitedUntil: null, merge: "none", mergeAt: null, mergeWaits: 0, conflictRetried: false });
 const shift = (tickets: NightShiftTicketView[], over: Partial<NightShiftView> = {}): NightShiftView => ({
-  id: "s", projectId: "p", tickets, status: "ended", halt: null, startedAt: 0, deadlineAt: 0, endedAt: 3_600_000, failStreak: 0, spentUsd: 0, briefPath: null, costKnown: false,
+  id: "s", projectId: "p", tickets, status: "ended", halt: null, startedAt: 0, deadlineAt: 0, endedAt: 3_600_000, failStreak: 0, spentUsd: 0, briefPath: null, costKnown: false, awaitsYou: 0,
   settings: { mode: "run", concurrency: 2, maxMinutes: 60, maxUsd: null, maxFailures: 3, autoMerge: false, keepAwake: true, judge: true },
   steps: [], found: [],
   counts: { queued: 0, running: 0, limited: 0, "needs-you": 0, delivered: 0, done: 0, failed: 0, skipped: 0 }, ...over
@@ -98,4 +98,30 @@ it("lists what the shift cost by agent and by ticket, and says when terminal run
   expect(body).not.toContain("recorded for C, D");
   // nothing ran in the app: no section at all
   expect(renderBrief(shift([ticket("A", "delivered")]), new Map(), w, "2026-11-02", { tickets: new Map(), agents: [] })).not.toContain("What it cost");
+});
+
+it("accepts a delivery only when every criterion is shown met and little is at stake", () => {
+  const met = { text: "Covers the three flows", met: "yes" as const, evidence: "sections 1 to 3" };
+  const judgement = (over: Partial<Judgement>): Judgement => ({ criteria: [met], outOfScope: [], unverified: [], risk: "low", ...over });
+  expect(leftToPerson(judgement({}))).toBeNull();
+  expect(leftToPerson(null)).toBe("accept-no-model");
+  expect(leftToPerson(judgement({ criteria: [met, { text: "Names an owner", met: "unknown", evidence: "" }] }))).toBe("accept-unmet");
+  expect(leftToPerson(judgement({ criteria: [{ ...met, met: "no" }] }))).toBe("accept-unmet");
+  // nothing to hold it to is not a pass
+  expect(leftToPerson(judgement({ criteria: [] }))).toBe("accept-unmet");
+  expect(leftToPerson(judgement({ risk: "medium" }))).toBe("accept-risk");
+});
+
+it("shows the model the report and each delivered file, and says which it could not read", () => {
+  const user = approveUser({ key: "TOM-1", title: "Write the handout", body: "It covers setup." }, "Wrote it.", [
+    { name: "Handout", text: "# Setup\nStep one.", truncated: false },
+    { name: "Slides", text: null, truncated: false },
+    { name: "Appendix", text: "Long", truncated: true }
+  ]);
+  expect(user).toContain("TICKET TOM-1: Write the handout");
+  expect(user).toContain("THE AGENT'S REPORT\nWrote it.");
+  expect(user).toContain("--- Handout\n# Setup");
+  expect(user).toContain("--- Slides (could not be read as text)");
+  expect(user).toContain("--- Appendix (cut short)");
+  expect(approveUser({ key: "TOM-1", title: "T", body: null }, "Done.", [])).toContain("DELIVERED FILES: none");
 });

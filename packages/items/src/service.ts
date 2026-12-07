@@ -251,8 +251,9 @@ export class Items extends Service implements ItemsReader, ItemsWriter {
   /**
    * The verdict on the latest submission. A first verdict needs the ticket in review; a later one
    * replaces it, so "changes requested" is not final and a done ticket can still be taken back.
+   * `by` is the person unless they let something accept for them; no tool or channel passes it.
    */
-  reviewDelivery(projectId: string, id: string, input: z.input<typeof reviewDeliverySchema>, baseVersion: number): Item {
+  reviewDelivery(projectId: string, id: string, input: z.input<typeof reviewDeliverySchema>, baseVersion: number, by: "human" | `ai:${string}` = "human"): Item {
     const args = reviewDeliverySchema.parse(input);
     const item = this.get(projectId, id);
     if (!item || item.kind !== "ticket") throw new Error(item ? `${item.key} is an epic — deliveries belong to tickets` : `No ticket ${id} in this project`);
@@ -264,9 +265,9 @@ export class Items extends Service implements ItemsReader, ItemsWriter {
     if (!submission || submission.id !== args.submissionId || (!earlier && !awaiting)) throw new Error("This submission is no longer awaiting review; refresh the ticket");
     const status = args.decision === "accepted" ? "done" : "doing";
     if (earlier?.decision === args.decision && item.status === status) throw new Error("This submission already has that verdict");
-    const review = { id: randomUUID(), submissionId: submission.id, decision: args.decision, comment: args.comment, reviewedBy: "human" as const, reviewedAt: Date.now() };
+    const review = { id: randomUUID(), submissionId: submission.id, decision: args.decision, comment: args.comment, reviewedBy: by, reviewedAt: Date.now() };
     const reviews = [...item.evidence.reviews.filter(r => r.submissionId !== submission.id), review];
-    return this.updateInternal(projectId, id, { status }, "human", { baseVersion }, { ...item.evidence, reviews });
+    return this.updateInternal(projectId, id, { status }, by, { baseVersion }, { ...item.evidence, reviews });
   }
   static provide = "items";
   static inject = ["db", "oplog", "fields"];
@@ -538,8 +539,10 @@ export class Items extends Service implements ItemsReader, ItemsWriter {
     if (next.status === "done" && existing.status !== "done" && by.startsWith("ai:") && !evidence && unaccepted) {
       throw new Error(`${existing.key}'s latest delivery has not been accepted — the user accepts it in the delivery panel, or tells you to and you call review_delivery with their words`);
     }
-    if (next.workType === "general" && next.status === "done" && existing.status !== "done" && by !== "human" && (hasOutputs || submitted)) throw new Error("General deliveries require human acceptance");
-    if (next.status === "done" && existing.status !== "done" && hasOutputs && by !== "human") throw new Error("Artifact deliveries require human acceptance");
+    // A verdict recorded on the submission is the acceptance, whoever the person let give it.
+    const reviewed = !!evidence && !!lastSubmission && evidence.reviews.some(r => r.submissionId === lastSubmission.id && r.decision === "accepted");
+    if (next.workType === "general" && next.status === "done" && existing.status !== "done" && by !== "human" && !reviewed && (hasOutputs || submitted)) throw new Error("General deliveries require human acceptance");
+    if (next.status === "done" && existing.status !== "done" && hasOutputs && by !== "human" && !reviewed) throw new Error("Artifact deliveries require human acceptance");
     // A person finishing a ticket over a delivery nobody accepted records that as their own word, so the
     // evidence never disagrees with the status (it used to, and a later sync flagged it).
     if (next.status === "done" && existing.status !== "done" && by === "human" && !evidence && (next.workType === "general" || hasOutputs || unaccepted)) {

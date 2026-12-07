@@ -315,6 +315,98 @@ describe("a node's own settings", () => {
   });
 });
 
+describe("a delivery with no pull request", () => {
+  const onA = { blockers: [{ itemId: "A", key: "A" }] };
+  const handed = (submission: string | null = "s1", over: Partial<TicketFacts> = {}) => ({ status: "verifying" as const, session: session("idle"), handover: { submission }, ...over });
+  const chain = (over: Partial<ShiftTicket> = {}) => [started("A", over), ticket("B")];
+
+  it("is never sent to merge: it waits for the person, and what depends on it waits with it", () => {
+    const { shift, actions } = advance(shiftOf(chain(), { autoMerge: true }), world({ A: handed(), B: onA }), T0 + 1000);
+    expect(actions).toEqual([]);
+    expect(shift.tickets[0]).toMatchObject({ state: "delivered", merge: "none", approval: "person", why: { kind: "accept-yours" } });
+    expect(shift.tickets[1]).toMatchObject({ state: "queued", why: { kind: "waits-accept", keys: ["A"] } });
+    expect(shift.status).toBe("running");
+    expect(shift.failStreak).toBe(0);
+    const accepted = advance(shift, world({ A: { status: "done" } }), T0 + 2000);
+    expect(accepted.actions).toEqual([{ kind: "start", itemId: "B" }]);
+  });
+
+  it("waits the same without automatic merging, where a pull request would end the run", () => {
+    const { shift } = advance(shiftOf(chain()), world({ A: handed(), B: onA }), T0 + 1000);
+    expect(shift.status).toBe("running");
+    expect(shift.tickets[1]!.why).toEqual({ kind: "waits-accept", keys: ["A"] });
+  });
+
+  it("with nothing waiting on it, the run ends and leaves it for review", () => {
+    const { shift } = advance(shiftOf([started("A")]), world({ A: handed() }), T0 + 1000);
+    expect(shift.status).toBe("ended");
+    expect(shift.tickets[0]).toMatchObject({ state: "delivered", approval: "person" });
+  });
+
+  it("a run out of time stops waiting, and says what the dependant waited for", () => {
+    const waiting = advance(shiftOf(chain()), world({ A: handed(), B: onA }), T0 + 1000).shift;
+    const { shift } = advance(waiting, world({ A: handed(), B: onA }), waiting.deadlineAt);
+    expect(shift.status).toBe("ended");
+    expect(shift.tickets[1]).toMatchObject({ state: "skipped", why: { kind: "waits-accept", keys: ["A"] } });
+  });
+
+  it("set so, the run's model is asked once the agent has stopped, and the run stays open for its answer", () => {
+    const busy = advance(shiftOf(chain(), { approver: "model" }), world({ A: handed("s1", { session: session("running") }), B: onA }), T0 + 1000);
+    expect(busy.actions).toEqual([]);
+    const { shift, actions } = advance(shiftOf([started("A")], { approver: "model" }), world({ A: handed() }), T0 + 1000);
+    expect(actions).toEqual([{ kind: "approve", itemId: "A" }]);
+    expect(shift.tickets[0]).toMatchObject({ state: "delivered", approval: "model", why: null });
+    expect(shift.status).toBe("running");
+    const chained = advance(shiftOf(chain(), { approver: "model" }), world({ A: handed(), B: onA }), T0 + 1000).shift;
+    expect(chained.tickets[1]!.why).toEqual({ kind: "waits-upstream", keys: ["A"] });
+  });
+
+  it("what the model left to the person is not asked about again, and keeps its reason", () => {
+    const left = { state: "delivered" as const, approval: "person" as const, judged: "s1", why: { kind: "accept-risk" as const } };
+    const { shift, actions } = advance(shiftOf(chain(left), { approver: "model" }), world({ A: handed(), B: onA }), T0 + 1000);
+    expect(actions).toEqual([]);
+    expect(shift.tickets[0]).toMatchObject(left);
+    expect(shift.tickets[1]!.why).toEqual({ kind: "waits-accept", keys: ["A"] });
+    expect(shift.status).toBe("running");
+  });
+
+  it("a new submission is a new question for the model", () => {
+    const again = started("A", { approval: "person", judged: "s1" });
+    expect(advance(shiftOf([again], { approver: "model" }), world({ A: handed("s2") }), T0 + 1000).actions).toEqual([{ kind: "approve", itemId: "A" }]);
+  });
+
+  it("a ticket's own word beats the run's, both ways", () => {
+    const gated = advance(shiftOf([started("A", { config: { approver: "person" } })], { approver: "model" }), world({ A: handed() }), T0 + 1000);
+    expect(gated.actions).toEqual([]);
+    expect(gated.shift.tickets[0]!.approval).toBe("person");
+    const let_ = advance(shiftOf([started("A", { config: { approver: "model" } })]), world({ A: handed() }), T0 + 1000);
+    expect(let_.actions).toEqual([{ kind: "approve", itemId: "A" }]);
+    expect(settingsFor(shiftOf([]).settings, ticket("A")).approver).toBe("person");
+  });
+
+  it("the model accepts nothing in a stopped run, nor a review nobody submitted", () => {
+    expect(advance(shiftOf([started("A")], { approver: "model" }, { halt: "stopped" }), world({ A: handed() }), T0 + 1000).actions).toEqual([]);
+    const bare = advance(shiftOf([started("A")], { approver: "model" }), world({ A: handed(null) }), T0 + 1000);
+    expect(bare.actions).toEqual([]);
+    expect(bare.shift.tickets[0]).toMatchObject({ approval: "person", why: { kind: "accept-yours" } });
+  });
+
+  it("a pull request still goes the way of merging", () => {
+    const { actions } = advance(shiftOf([started("A")], { autoMerge: true, approver: "model" }), world({ A: { status: "verifying", session: session("idle") } }), T0 + 1000);
+    expect(actions).toEqual([{ kind: "merge", itemId: "A" }]);
+  });
+
+  it("says once that it waits for the person, and who accepted it", () => {
+    const steps = (before: ShiftTicket[], after: ShiftTicket[]) => stepsBetween(shiftOf(before), shiftOf(after), T0).map((s) => [s.kind, s.why?.kind ?? null]);
+    const waits = started("A", { state: "delivered", approval: "person", why: { kind: "accept-yours" } });
+    expect(steps([started("A")], [waits])).toEqual([["awaits-you", "accept-yours"]]);
+    expect(steps([waits], [waits])).toEqual([]);
+    expect(steps([started("A", { state: "delivered", approval: "model" })], [started("A", { state: "delivered", approval: "person", why: { kind: "accept-unmet" } })])).toEqual([["awaits-you", "accept-unmet"]]);
+    expect(steps([waits], [started("A", { state: "done", approval: "person" })])).toEqual([["accepted", null]]);
+    expect(steps([started("A", { state: "delivered", approval: "accepted" })], [started("A", { state: "done", approval: "accepted" })])).toEqual([["accepted", "accepted-by-model"]]);
+  });
+});
+
 describe("the steps of a run", () => {
   const steps = (before: ShiftTicket[], after: ShiftTicket[]) => stepsBetween(shiftOf(before), shiftOf(after), T0).map((s) => [s.key, s.kind]);
 
@@ -435,7 +527,7 @@ describe("when quota runs out", () => {
     const settings = shiftOf([]).settings;
     const run = { ...settings, engine: "a", options: { model: "big" }, permissionMode: "full" };
     const left = { config: { engine: "c", options: { effort: "high" }, permissionMode: "ask", autoMerge: true }, switches: [{ from: "c", to: "b", cause: "balance" as const, at: T0 }] };
-    expect(settingsFor(run, left)).toEqual({ mode: "run", engine: "b", autoMerge: true });
+    expect(settingsFor(run, left)).toEqual({ mode: "run", engine: "b", autoMerge: true, approver: "person" });
   });
 
   it("records the move once, with where from, where to and why", () => {

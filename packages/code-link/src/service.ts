@@ -1956,6 +1956,11 @@ export class CodeLink extends Service implements CodeLinkReader {
     return [...this.mergeWaits.values()].filter((n) => this.ctx.db.has(n.projectId) && this.ctx.items.get(n.projectId, n.itemId)?.status === "verifying");
   }
 
+  /** Whether git carries the ticket's current delivery, as a branch or a merge: one it does not has nothing to merge. */
+  deliveredInGit(projectId: string, itemId: string): boolean {
+    return this.currentLinks(projectId, itemId).some((l) => !!l.branch || !!l.mergedSha);
+  }
+
   /** What the ticket's pull request's checks say right now; read, not waited for. */
   prChecks(projectId: string, itemId: string): Promise<PrChecks> {
     return this.landing.prChecks(projectId, itemId);

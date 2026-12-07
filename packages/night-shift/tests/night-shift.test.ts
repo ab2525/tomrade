@@ -20,6 +20,8 @@ class FakeCodeLink extends Service {
   starts: { itemId: string; opts: Record<string, unknown> }[] = [];
   merges: string[] = [];
   checks = "passed";
+  /** False plays a delivery with no branch or pull request. */
+  inGit = true;
   refuse: { gate: string; message: string } | null = null;
   conflicts = 0;
   resolves: { itemId: string; how: Record<string, unknown> }[] = [];
@@ -47,6 +49,9 @@ class FakeCodeLink extends Service {
     const session = this.sessionsList.find((s) => s.id === id);
     if (session) session.state = "ended";
     return true;
+  }
+  deliveredInGit() {
+    return this.inGit;
   }
   async prChecks() {
     return this.checks;
@@ -403,6 +408,7 @@ class FakeLlm extends Service {
   seen: string[] = [];
   asked: { preferEngine?: string; signal?: AbortSignal }[] = [];
   refusal = "the model fell over";
+  judgeReply: unknown = null;
   async completeJson(_schema: unknown, opts: { system: string; user: string; preferEngine?: string; signal?: AbortSignal }) {
     this.calls += 1;
     this.asked.push(opts);
@@ -415,14 +421,19 @@ class FakeLlm extends Service {
       if (!this.planReply) throw new Error(this.refusal);
       return PlanReply.parse(this.planReply);
     }
-    return { criteria: [{ text: "It works", met: "yes", evidence: "a.ts" }], outOfScope: [], unverified: [], risk: "low" };
+    return this.judgeReply ?? { criteria: [{ text: "It works", met: "yes", evidence: "a.ts" }], outOfScope: [], unverified: [], risk: "low" };
   }
 }
 class FakeFiles extends Service {
   static provide = "files";
   written = new Map<string, string>();
+  versions = new Map<string, string>();
   constructor(ctx: Context) {
     super(ctx, "files");
+  }
+  async readVersion(_projectId: string, ref: { fileId: string; versionId: string }) {
+    const body = this.versions.get(`${ref.fileId}@${ref.versionId}`);
+    return body === undefined ? null : { path: ref.fileId, name: ref.fileId, fileId: ref.fileId, versionId: ref.versionId, mime: "text/markdown", size: body.length, encoding: "utf8", body, truncated: false };
   }
   async write(_projectId: string, file: string, body: string) {
     this.written.set(file, body);
@@ -1497,6 +1508,131 @@ describe("where a planned ticket would run", () => {
       expect(alone.nodes[0]).not.toHaveProperty("device");
       expect((llm.asked.at(-1) as unknown as { user: string; system: string }).user).not.toContain("OTHER COMPUTERS");
       expect((llm.asked.at(-1) as unknown as { system: string }).system).not.toContain('"devices"');
+    } finally {
+      await f.ctx.fiber.dispose();
+    }
+  });
+});
+
+describe("a delivery with no pull request", () => {
+  /** A document ticket A that B waits on, started and handed in by its agent with one file. */
+  const handedIn = async (settings: Record<string, unknown> = {}) => {
+    const { f, llm } = await bootWithReport();
+    const code = f.ctx.codeLink as unknown as FakeCodeLink;
+    const files = f.ctx.files as unknown as FakeFiles;
+    const boardId = f.ctx.boards.list(f.project.id)[0]!.id;
+    const b = f.items.create({ projectId: f.project.id, boardId, title: "Build on the brief", status: "todo", workType: "coding", by: "human" });
+    const made = f.items.create({ projectId: f.project.id, boardId, title: "Write the brief", body: "It names the three audiences.", status: "todo", workType: "general", by: "human" });
+    const a = f.items.update(f.project.id, made.id, { blocks: [b.id] }, "human");
+    f.items.files({ getVersion: async (_scope, ref) => ref, describe: async () => [] });
+    files.versions.set("brief@v1", "# Brief\nAudiences: owners, staff, guests.");
+    const s = f.ctx.nightShift;
+    s.start(f.project.id, { itemIds: [a.id, b.id], autoMerge: true, concurrency: 1, ...settings });
+    await s.tick();
+    code.inGit = false;
+    const linked = await f.items.addResource(f.project.id, a.id, { name: "Brief", role: "output", file: { fileId: "brief", versionId: "v1" } }, "ai:agent");
+    f.items.submitDelivery(f.project.id, a.id, { report: "The brief is written.", artifactIds: [linked.evidence.resources.at(-1)!.id] }, "ai:agent");
+    code.sessionsList.at(-1)!.state = "idle";
+    const ticketOf = (id: string) => s.current(f.project.id)?.tickets.find((t) => t.itemId === id);
+    return { f, llm, code, s, a, b, ticketOf };
+  };
+
+  it("waits for the person instead of being refused for checks it cannot have, and the chain goes on once they accept", async () => {
+    const t = await handedIn({ notify: "stuck" });
+    try {
+      const told: { bodies: string[]; stuck: unknown }[] = [];
+      t.f.ctx.on("nightShift/step", (_shift, notices, stuck) => told.push({ bodies: notices.map((n) => n.body), stuck }));
+      await t.s.tick();
+      await t.s.tick();
+      // it holds a ticket up, so the person hears of it even when told only what is stuck
+      expect(told).toEqual([{ bodies: ["Waiting for you to accept it: No pull request to merge: it waits for you to accept it"], stuck: { title: "Your auto run needs you", body: "1 need you, 1 of 2 delivered" } }]);
+      expect(t.code.merges).toEqual([]);
+      expect(t.llm.calls).toBe(0);
+      expect(t.ticketOf(t.a.id)).toMatchObject({ state: "delivered", merge: "none", note: "No pull request to merge: it waits for you to accept it" });
+      expect(t.ticketOf(t.b.id)).toMatchObject({ state: "queued", note: `Waits for you to accept ${t.a.key}; starts once you do` });
+      expect(t.s.current(t.f.project.id)).toMatchObject({ status: "running", awaitsYou: 1 });
+      expect(t.s.current(t.f.project.id)!.steps.map((step) => step.kind)).toEqual(["started", "awaits-you"]);
+      const item = t.f.items.get(t.f.project.id, t.a.id)!;
+      t.f.items.reviewDelivery(t.f.project.id, item.id, { submissionId: item.evidence.submissions[0]!.id, decision: "accepted" }, item.version);
+      await t.s.tick();
+      expect(t.code.starts.map((x) => x.itemId)).toEqual([t.a.id, t.b.id]);
+      expect(t.s.current(t.f.project.id)!.steps.map((step) => step.kind)).toEqual(["started", "awaits-you", "accepted", "started"]);
+    } finally {
+      await t.f.ctx.fiber.dispose();
+    }
+  });
+
+  it("set so, the run's model reads what was handed in and accepts it in its own name, and the chain goes on", async () => {
+    const t = await handedIn({ approver: "model" });
+    try {
+      await vi.waitFor(async () => {
+        await t.s.tick();
+        expect(t.f.items.get(t.f.project.id, t.a.id)!.status).toBe("done");
+      });
+      await t.s.tick();
+      expect(t.llm.calls).toBe(1);
+      const asked = t.llm.asked[0] as unknown as { system: string; user: string };
+      expect(asked.system).toContain("without a person reading it first");
+      expect(asked.user).toContain("The brief is written.");
+      expect(asked.user).toContain("Audiences: owners, staff, guests.");
+      const item = t.f.items.get(t.f.project.id, t.a.id)!;
+      expect(item.updatedBy).toBe("ai:night-shift");
+      expect(item.evidence.reviews).toMatchObject([{ decision: "accepted", reviewedBy: "ai:night-shift" }]);
+      expect(item.evidence.reviews[0]!.comment).toContain("Accepted by the auto run's model");
+      expect(item.evidence.reviews[0]!.comment).toContain("- It works: a.ts");
+      expect(t.ticketOf(t.a.id)).toMatchObject({ state: "done", approval: "accepted", note: "Accepted by the run's model: every criterion shown met, little at stake" });
+      expect(t.code.starts.map((x) => x.itemId)).toEqual([t.a.id, t.b.id]);
+      expect(t.s.current(t.f.project.id)!.steps.filter((step) => step.itemId === t.a.id).map((step) => [step.kind, step.why?.kind ?? null])).toEqual([["started", null], ["delivered", null], ["accepted", "accepted-by-model"]]);
+    } finally {
+      await t.f.ctx.fiber.dispose();
+    }
+  });
+
+  it("what the model cannot clearly accept goes to the person, once, and the dependants wait for them", async () => {
+    const t = await handedIn({ approver: "model" });
+    try {
+      t.llm.judgeReply = { criteria: [{ text: "Names the three audiences", met: "yes", evidence: "line 2" }], outOfScope: [], unverified: [], risk: "high" };
+      await vi.waitFor(async () => {
+        await t.s.tick();
+        expect(t.ticketOf(t.a.id)).toMatchObject({ approval: "person" });
+      });
+      await t.s.tick();
+      await t.s.tick();
+      expect(t.llm.calls).toBe(1);
+      expect(t.f.items.get(t.f.project.id, t.a.id)).toMatchObject({ status: "verifying", evidence: { reviews: [] } });
+      expect(t.ticketOf(t.a.id)).toMatchObject({ state: "delivered", note: "The run's model saw too much at stake to accept it alone, so it waits for you" });
+      expect(t.ticketOf(t.b.id)).toMatchObject({ state: "queued", why: { kind: "waits-accept", keys: [t.a.key] } });
+      expect(t.s.current(t.f.project.id)).toMatchObject({ status: "running", awaitsYou: 1 });
+      expect(t.code.starts.map((x) => x.itemId)).toEqual([t.a.id]);
+    } finally {
+      await t.f.ctx.fiber.dispose();
+    }
+  });
+
+  it("with no model to ask, it goes to the person", async () => {
+    const t = await handedIn({ approver: "model" });
+    try {
+      t.llm.working = false;
+      await vi.waitFor(async () => {
+        await t.s.tick();
+        expect(t.ticketOf(t.a.id)).toMatchObject({ approval: "person", why: { kind: "accept-no-model" } });
+      });
+      expect(t.f.items.get(t.f.project.id, t.a.id)!.status).toBe("verifying");
+    } finally {
+      await t.f.ctx.fiber.dispose();
+    }
+  });
+
+  it("a rule sets who accepts for the tickets it matches, and the person's hand on a ticket beats it", async () => {
+    const { f } = await bootWithReport();
+    try {
+      const boardId = f.ctx.boards.list(f.project.id)[0]!.id;
+      const doc = f.items.create({ projectId: f.project.id, boardId, title: "Handout", status: "todo", workType: "general", by: "human" });
+      const brief = f.items.create({ projectId: f.project.id, boardId, title: "Shared brief", status: "todo", workType: "general", by: "human" });
+      f.ctx.nightShift.setRules(f.project.id, [{ id: "r", name: "Documents", when: { workType: "general" }, then: { approver: "model" } }]);
+      const shift = f.ctx.nightShift.start(f.project.id, { itemIds: [doc.id, brief.id], nodes: { [brief.id]: { approver: "person" } } });
+      expect(shift.settings.approver).toBe("person");
+      expect(shift.tickets.map((t) => [t.config?.approver, t.configFrom?.kind])).toEqual([["model", "rule"], ["person", "manual"]]);
     } finally {
       await f.ctx.fiber.dispose();
     }

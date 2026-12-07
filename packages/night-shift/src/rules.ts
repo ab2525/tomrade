@@ -1,4 +1,5 @@
 import type { ItemStatus } from "@tomradex/domain";
+import type { Judgement } from "./brief.js";
 
 /** Where a shift's agents work: a terminal pane the person can watch, or a background session in the assistant panel. */
 export type ShiftMode = "terminal" | "run";
@@ -26,7 +27,15 @@ export interface ShiftSettings {
   maxInserts?: number;
   /** Absent on a run from before there was a choice: it waits. */
   whenLimited?: WhenLimited;
+  /** Absent on a run from before there was a choice: the person. */
+  approver?: Approver;
 }
+
+/**
+ * Who accepts a delivery that has no pull request to merge: the person, or the run's model, which accepts only
+ * what it can see meets every criterion at low risk and leaves the rest to the person.
+ */
+export type Approver = "person" | "model";
 
 /** When an agent runs out of quota: go on with the next agent that can, or wait for this one. */
 export type WhenLimited = "switch" | "wait";
@@ -53,19 +62,20 @@ export interface NodeConfig {
   permissionMode?: string;
   autoMerge?: boolean;
   whenLimited?: WhenLimited;
+  approver?: Approver;
 }
 
 export type TicketState = "queued" | "running" | "limited" | "needs-you" | "delivered" | "done" | "failed" | "skipped";
 export type Halt = "stopped" | "deadline" | "budget" | "failures";
 
 export type Why =
-  | { kind: "waits-merge" | "waits-upstream" | "upstream-stuck" | "waits-person" | "waits-outside" | "waits-elsewhere"; keys: string[] }
+  | { kind: "waits-merge" | "waits-upstream" | "upstream-stuck" | "waits-person" | "waits-accept" | "waits-outside" | "waits-elsewhere"; keys: string[] }
   | { kind: "halted"; halt: Halt }
   | { kind: "asked" | "error" | "gate" | "merge-refused" | "merge-conflict" | "blocked"; text: string }
   | { kind: "found"; fromKey: string; text: string }
   | { kind: "switched"; from: string; to: string; cause: LimitCause }
   | { kind: "no-engine"; engine: string }
-  | { kind: "stopped" | "ended" | "never-started" | "checks-failed" | "checks-unknown" | "checks-timeout" | "resumes-spent" | "stalled" | "overtime" | "conflict-unresolved" | "removed" | "edit-late" };
+  | { kind: "stopped" | "ended" | "never-started" | "checks-failed" | "checks-unknown" | "checks-timeout" | "resumes-spent" | "stalled" | "overtime" | "conflict-unresolved" | "removed" | "edit-late" | "accept-yours" | "accept-no-model" | "accept-unmet" | "accept-risk" | "accepted-by-model" };
 
 export interface ShiftTicket {
   itemId: string;
@@ -100,6 +110,12 @@ export interface ShiftTicket {
   switches?: EngineSwitch[];
   /** Its agent's last word while it worked, for whoever takes over: a stop writes over the session's own. */
   said?: string;
+  /** Delivered with no pull request: whose verdict it waits on, or that the run's model accepted it. */
+  approval?: "person" | "model" | "accepted";
+  /** The submission the run's model has given its verdict on, so it is asked once. */
+  judged?: string;
+  /** What the model saw in it, for the report. */
+  judgement?: Judgement;
 }
 
 /** A problem an agent reported that did not join the run. */
@@ -123,7 +139,7 @@ export interface ShiftStep {
   why: Why | null;
 }
 
-export type StepKind = "started" | "limited" | "delivered" | "merged" | "refused" | "needs-you" | "failed" | "skipped" | "inserted" | "found" | "duplicate" | "joined" | "removed" | "reconfigured" | "edit-refused" | "switched";
+export type StepKind = "started" | "limited" | "delivered" | "awaits-you" | "accepted" | "merged" | "refused" | "needs-you" | "failed" | "skipped" | "inserted" | "found" | "duplicate" | "joined" | "removed" | "reconfigured" | "edit-refused" | "switched";
 
 export interface NightShift {
   id: string;
@@ -164,11 +180,13 @@ export interface TicketFacts {
   interrupted: boolean;
   /** Its session stopped because the agent's account has nothing left. */
   outOfBalance: boolean;
+  /** In review with nothing in git to merge: the submission that awaits a verdict, null when none was made. Absent when git carries the delivery. */
+  handover?: { submission: string | null };
 }
 
-export type Action = { kind: "start" | "continue" | "merge" | "switch"; itemId: string };
+export type Action = { kind: "start" | "continue" | "merge" | "switch" | "approve"; itemId: string };
 
-export type TicketSettings = Pick<ShiftSettings, "mode" | "engine" | "options" | "permissionMode" | "autoMerge" | "whenLimited">;
+export type TicketSettings = Pick<ShiftSettings, "mode" | "engine" | "options" | "permissionMode" | "autoMerge" | "whenLimited"> & { approver: Approver };
 
 /** How one ticket goes: its own config over the run's, and the agent it moved to over both. Options and permissions belong to an engine, so another engine does not inherit them. */
 export function settingsFor(settings: ShiftSettings, ticket: Pick<ShiftTicket, "config" | "switches">): TicketSettings {
@@ -180,7 +198,7 @@ export function settingsFor(settings: ShiftSettings, ticket: Pick<ShiftTicket, "
   const options = own.options ?? (sameEngine ? settings.options : undefined);
   const permissionMode = mode === "run" ? (own.permissionMode ?? (sameEngine ? settings.permissionMode : undefined)) : undefined;
   const whenLimited = own.whenLimited ?? settings.whenLimited;
-  return { mode, ...(engine ? { engine } : {}), ...(options ? { options } : {}), ...(permissionMode ? { permissionMode } : {}), autoMerge: own.autoMerge ?? settings.autoMerge, ...(whenLimited ? { whenLimited } : {}) };
+  return { mode, ...(engine ? { engine } : {}), ...(options ? { options } : {}), ...(permissionMode ? { permissionMode } : {}), autoMerge: own.autoMerge ?? settings.autoMerge, ...(whenLimited ? { whenLimited } : {}), approver: own.approver ?? settings.approver ?? "person" };
 }
 
 /** Every agent this ticket has stopped on, so that it never goes round them again. */
@@ -282,6 +300,16 @@ export function advance(shift: NightShift, factsOf: (itemId: string) => TicketFa
   const merging = (t: ShiftTicket) => settingsFor(settings, t).autoMerge && halt !== "stopped";
   tickets = tickets.map((t) => {
     const f = factsOf(t.itemId);
+    // Nothing to merge and no checks to read: a verdict lands it, the model's where the run says so, else the person's.
+    if (t.state === "delivered" && f.handover) {
+      const { submission } = f.handover;
+      if (settingsFor(settings, t).approver === "model" && submission && t.judged !== submission && halt !== "stopped") {
+        if (f.session?.state !== "running") actions.push({ kind: "approve", itemId: t.itemId });
+        return { ...t, approval: "model" as const, why: null };
+      }
+      if (t.approval === "person" && t.why) return t;
+      return { ...t, approval: "person" as const, why: { kind: "accept-yours" as const } };
+    }
     if (t.state === "delivered" && merging(t) && (t.merge === "none" || t.merge === "waiting") && (t.mergeAt ?? 0) <= now && f.session?.state !== "running") {
       actions.push({ kind: "merge", itemId: t.itemId });
       return t;
@@ -314,6 +342,8 @@ export function advance(shift: NightShift, factsOf: (itemId: string) => TicketFa
     const on = new Set(seen).add(t.itemId);
     if (WORKING.has(t.state)) return true;
     if (mayGoOn(t, factsOf(t.itemId))) return !halt;
+    // What waits on a verdict waits with it, for as long as the run may start anything.
+    if (t.state === "delivered" && factsOf(t.itemId).handover) return !halt;
     if (t.state === "delivered") return merging(t) ? t.merge !== "refused" && (t.merge !== "merged" || !halt) : factsOf(t.itemId).session?.state === "running";
     return t.state === "queued" && canStart(t, on);
   };
@@ -329,12 +359,15 @@ export function advance(shift: NightShift, factsOf: (itemId: string) => TicketFa
     const keys = (test: (upstream: ShiftTicket | undefined) => boolean) => blockers.filter((b) => test(byId.get(b.itemId))).map((b) => b.key);
     const outside = blockers.filter((b) => !byId.has(b.itemId) && !b.elsewhere).map((b) => b.key);
     if (outside.length) return { kind: "waits-outside", keys: outside };
-    const unmerged = keys((u) => u?.state === "delivered" && !merging(u));
+    const handed = (u: ShiftTicket | undefined) => u?.state === "delivered" && !!factsOf(u.itemId).handover;
+    const unmerged = keys((u) => u?.state === "delivered" && !handed(u) && !merging(u));
     if (unmerged.length) return { kind: "waits-merge", keys: unmerged };
     const person = keys((u) => !!u && !halt && mayGoOn(u, factsOf(u.itemId)));
     const stuck = keys((u) => !!u && !person.includes(u.key) && (u.state === "failed" || u.state === "needs-you" || u.state === "skipped" || (u.state === "delivered" && u.merge === "refused")));
     if (stuck.length) return { kind: "upstream-stuck", keys: stuck };
     if (person.length) return { kind: "waits-person", keys: person };
+    const accept = keys((u) => handed(u) && u!.approval === "person");
+    if (accept.length) return { kind: "waits-accept", keys: accept };
     const elsewhere = keys((u) => !u);
     if (elsewhere.length) return { kind: "waits-elsewhere", keys: elsewhere };
     return blockers.length ? { kind: "waits-upstream", keys: blockers.map((b) => b.key) } : null;
@@ -356,7 +389,9 @@ export function advance(shift: NightShift, factsOf: (itemId: string) => TicketFa
     const closed = tickets.map((t): ShiftTicket => (WORKING.has(t.state) || (t.state === "delivered" && t.merge === "waiting") ? { ...t, state: "needs-you", why: { kind: "overtime" }, limitedUntil: null } : t.state === "queued" ? { ...t, state: "skipped", why: t.why ?? { kind: "halted", halt: "deadline" } } : t));
     return { shift: { ...shift, tickets: closed, halt: halt ?? "deadline", failStreak, status: "ended", endedAt: now }, actions: [] };
   }
-  const active = actions.length > 0 || tickets.some((t) => WORKING.has(t.state) || (t.state === "delivered" && willLand(t, new Set())) || (t.state === "queued" && canStart(t, new Set())));
+  // A delivery waiting on the person keeps the run open only for what waits on it; one the model has yet to judge keeps it open itself.
+  const landing = (t: ShiftTicket) => (factsOf(t.itemId).handover ? t.approval === "model" : willLand(t, new Set()));
+  const active = actions.length > 0 || tickets.some((t) => WORKING.has(t.state) || (t.state === "delivered" && landing(t)) || (t.state === "queued" && canStart(t, new Set())));
   const next: NightShift = { ...shift, tickets, halt, failStreak };
   if (active) return { shift: next, actions };
   const closed = tickets.map((t) => (t.state === "queued" ? { ...t, state: "skipped" as const, why: t.why ?? (halt ? { kind: "halted" as const, halt } : null) } : t));
@@ -367,6 +402,9 @@ export function advance(shift: NightShift, factsOf: (itemId: string) => TicketFa
 export const MAX_STEPS = 300;
 
 export const isStuck = (kind: StepKind): boolean => kind === "needs-you" || kind === "failed" || kind === "refused";
+
+/** A delivery that waits for the person to accept it. */
+export const awaitsPerson = (t: Pick<ShiftTicket, "state" | "approval">): boolean => t.state === "delivered" && t.approval === "person";
 
 const STEP_OF: Partial<Record<TicketState, StepKind>> = { limited: "limited", delivered: "delivered", done: "merged", "needs-you": "needs-you", failed: "failed", skipped: "skipped" };
 
@@ -379,6 +417,8 @@ export function stepsBetween(before: NightShift, after: NightShift, at: number):
     const moved = t.switches?.at(-1);
     if (moved && t.switches!.length > (prior?.switches?.length ?? 0)) return [{ ...step("switched"), why: { kind: "switched", from: moved.from, to: moved.to, cause: moved.cause } }];
     if (t.merge === "refused" && prior?.merge !== "refused") return [step("refused")];
+    if (awaitsPerson(t) && !(prior && awaitsPerson(prior))) return [step("awaits-you")];
+    if (t.state === "done" && prior?.state !== "done" && t.approval) return [{ ...step("accepted"), why: t.approval === "accepted" ? { kind: "accepted-by-model" } : null }];
     if (prior?.state === t.state) return [];
     if (t.state === "running") return prior?.state === "queued" ? [step("started")] : [];
     const kind = STEP_OF[t.state];

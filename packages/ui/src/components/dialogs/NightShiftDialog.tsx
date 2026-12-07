@@ -277,7 +277,7 @@ function Going({ projectId, shift, onClose, onOpenIssue }: { projectId: string; 
   const facts = [
     t(shift.settings.mode === "terminal" ? "nightShift.runsInTerminal" : "nightShift.runsInSession"),
     t("nightShift.going", { done: delivered(shift), total: shift.tickets.length }),
-    ...(shift.counts["needs-you"] ? [t("nightShift.needsYou", { n: shift.counts["needs-you"] })] : []),
+    ...(shift.counts["needs-you"] + shift.awaitsYou ? [t("nightShift.needsYou", { n: shift.counts["needs-you"] + shift.awaitsYou })] : []),
     ...(added ? [t("nightShift.addedCount", { n: added })] : []),
     ...(shift.spentUsd > 0 ? [t(shift.costKnown ? "nightShift.spent" : "nightShift.spentPartly", { amount: usd(shift.spentUsd) })] : []),
     ...(shift.halt ? [t("nightShift.stopping")] : shift.settings.maxMinutes <= 24 * 60 ? [t("nightShift.until", { at: until })] : [])
@@ -388,6 +388,7 @@ function SetUp({ projectId, onClose }: { projectId: string; onClose: () => void 
   const [maxInserts, setMaxInserts] = useState(3);
   const [whenLimited, setWhenLimited] = useState<"switch" | "wait">("switch");
   const [judge, setJudge] = useState(true);
+  const [approver, setApprover] = useState<"person" | "model">("person");
   const onBattery = useOnBattery();
 
   // Terminal panes unless the person picks sessions: there they can watch each agent and step in.
@@ -485,6 +486,7 @@ function SetUp({ projectId, onClose }: { projectId: string; onClose: () => void 
         notify,
         maxInserts,
         whenLimited,
+        approver,
         dependencies: taken.map(({ from, to }) => ({ from, to })),
         nodes: Object.fromEntries(Object.entries(overrides).filter(([id]) => chosen.has(id) && !awayIds.has(id)))
       },
@@ -683,6 +685,13 @@ function SetUp({ projectId, onClose }: { projectId: string; onClose: () => void 
         ) : (
           <p className="start-warning" role="note" data-testid="night-shift-no-merge-warning"><Icon name="i-warn" size={13} /><span>{t("nightShift.noAutoMergeWarning")}</span></p>
         )}
+        <Field label={t("nightShift.approver")} htmlFor="nsApprover">
+          <select id="nsApprover" className="select" data-testid="night-shift-approver" value={approver} onChange={(event) => setApprover(event.target.value as "person" | "model")}>
+            <option value="person">{t("nightShift.approverPerson")}</option>
+            <option value="model">{t("nightShift.approverModel")}</option>
+          </select>
+          <p className="meta-txt">{t(approver === "model" ? "nightShift.approverModelHint" : "nightShift.approverPersonHint")}</p>
+        </Field>
         <Field label={t("nightShift.notify")} htmlFor="nsNotify">
           <select id="nsNotify" className="select" data-testid="night-shift-notify" value={notify} onChange={(event) => setNotify(event.target.value as "steps" | "stuck")}>
             <option value="steps">{t("nightShift.notifySteps")}</option>

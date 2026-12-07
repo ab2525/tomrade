@@ -26,7 +26,8 @@ export interface DeliveryReview {
   submissionId: string;
   decision: "accepted" | "changes-requested";
   comment: string;
-  reviewedBy: "human";
+  /** The person, or whoever they let accept for them: an auto run set to have its model accept. */
+  reviewedBy: "human" | `ai:${string}`;
   reviewedAt: number;
 }
 export interface TicketEvidence {

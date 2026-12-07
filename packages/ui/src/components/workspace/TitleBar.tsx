@@ -36,7 +36,7 @@ function NightShiftButton({ projectId, onOpen }: { projectId: string; onOpen: ()
   }), [projectId, toast]);
   if (!offered) return null;
   const delivered = shift ? shift.counts.delivered + shift.counts.done : 0;
-  const waiting = shift?.counts["needs-you"] ?? 0;
+  const waiting = shift ? shift.counts["needs-you"] + shift.awaitsYou : 0;
   const label = asked ? t("nightShift.askedToast") : !shift ? t("nightShift.start") : [t("nightShift.going", { done: delivered, total: shift.tickets.length }), ...(waiting ? [t("nightShift.needsYou", { n: waiting })] : [])].join(" · ");
   return (
     <button type="button" className={`btn btn-ghost no-drag titlebar-night-shift${shift ? " is-going" : ""}`} aria-haspopup="dialog" onClick={onOpen} title={label} aria-label={label} data-testid="titlebar-night-shift">

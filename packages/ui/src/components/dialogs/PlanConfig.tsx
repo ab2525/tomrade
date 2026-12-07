@@ -50,6 +50,17 @@ function MergeSelect({ id, value, onChange }: { id: string; value: boolean | und
   );
 }
 
+function ApproverSelect({ id, value, onChange }: { id: string; value: "person" | "model" | undefined; onChange: (next: "person" | "model" | undefined) => void }) {
+  const { t } = useI18n();
+  return (
+    <select id={id} className="select" data-testid="plan-config-approver" value={value ?? ""} onChange={(event) => onChange((event.target.value || undefined) as "person" | "model" | undefined)}>
+      <option value="">{t("nightShift.asRun")}</option>
+      <option value="person">{t("nightShift.acceptPerson")}</option>
+      <option value="model">{t("nightShift.acceptModel")}</option>
+    </select>
+  );
+}
+
 /** One node's own settings. What the person leaves alone goes as a rule or the run says, and it shows which. */
 export function NodeConfigPanel({ item, rule, override, engines, allEngines, onChange, onClose }: { item: Item; rule: WorkRule | undefined; override: NodeOverride | undefined; engines: EngineView[]; allEngines: EngineView[]; onChange: (next: NodeOverride | null) => void; onClose: () => void }) {
   const { t } = useI18n();
@@ -87,6 +98,9 @@ export function NodeConfigPanel({ item, rule, override, engines, allEngines, onC
         )}
         <Field label={t("nightShift.merge")} htmlFor={`${id}-merge`}>
           <MergeSelect id={`${id}-merge`} value={own.autoMerge} onChange={(next) => onChange(without(own, "autoMerge", next))} />
+        </Field>
+        <Field label={t("nightShift.acceptance")} htmlFor={`${id}-approver`}>
+          <ApproverSelect id={`${id}-approver`} value={own.approver} onChange={(next) => onChange(without(own, "approver", next))} />
         </Field>
         <Field label={t("nightShift.whenLimited")} htmlFor={`${id}-limited`}>
           <select id={`${id}-limited`} className="select" data-testid="plan-config-when-limited" value={own.whenLimited ?? ""} onChange={(event) => onChange(without(own, "whenLimited", (event.target.value || undefined) as "switch" | "wait" | undefined))}>
@@ -153,6 +167,9 @@ function RuleEditor({ rule, index, count, engines, onChange, onDelete, onMove }:
           </Field>
           <Field label={t("nightShift.merge")} htmlFor={`${id}-merge`}>
             <MergeSelect id={`${id}-merge`} value={rule.then.autoMerge} onChange={(merge) => then(without(rule.then, "autoMerge", merge))} />
+          </Field>
+          <Field label={t("nightShift.acceptance")} htmlFor={`${id}-approver`}>
+            <ApproverSelect id={`${id}-approver`} value={rule.then.approver} onChange={(approver) => then(without(rule.then, "approver", approver))} />
           </Field>
         </div>
       )}

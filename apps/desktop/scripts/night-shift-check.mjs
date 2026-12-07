@@ -66,6 +66,8 @@ const run = async () => {
   };
 
   ctx.codeLink.prChecks = async () => "pending";
+  // These tickets stand for coding work: a status set by hand has no branch behind it.
+  ctx.codeLink.deliveredInGit = () => true;
 
   const win = new BrowserWindow({ width: 1500, height: 900, show: !!process.env.TOMRADE_SHOW, webPreferences: { preload: path.join(dir, "../preload.cjs"), contextIsolation: true } });
   const base = process.env.TOMRADE_DEV_URL ?? "http://127.0.0.1:5173/";
@@ -281,6 +283,9 @@ const run = async () => {
   // ── going ─────────────────────────────────────────────────────────────
   // finding the agents on this machine takes a moment, and the button waits for them
   await $(`(() => { const s = ${test("night-shift-notify")}; Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, 'stuck'); s.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
+  check("deliveries with no pull request wait for the person unless they say otherwise", await $(`${test("night-shift-approver")}?.value === 'person'`));
+  await $(`(() => { const s = ${test("night-shift-approver")}; Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, 'model'); s.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
+  check("letting the run's model accept them says what it will and will not accept", await waitFor(`${test("night-shift-approver")}.parentElement.textContent.includes('Anything else waits for you')`), await $(`${test("night-shift-approver")}?.parentElement.textContent`));
   check("it says how many the agent will run at once, and why", await waitFor(`${text("plan-concurrency")}.includes('takes 3 at a time: They touch different code')`), await $(text("plan-concurrency")));
   check("the start button waits for an agent", await waitFor(`${test("night-shift-start")}?.disabled === false`, 30000));
   await press(test("night-shift-start"));
@@ -291,6 +296,7 @@ const run = async () => {
   check("until done runs for three days at most", ctx.nightShift.current(project.id)?.settings.maxMinutes === 72 * 60);
   check("what was set on the node reached the shift", ctx.nightShift.current(project.id)?.tickets.find((x) => x.itemId === second.id)?.config?.mode === "terminal");
   check("how to be told is kept on the run", ctx.nightShift.current(project.id)?.settings.notify === "stuck");
+  check("who accepts a delivery with no pull request is kept on the run", ctx.nightShift.current(project.id)?.settings.approver === "model");
   check("the running dialog shows the plan graph", await waitFor(`!!${test("plan-graph")} && !!${nodeNamed(keyOf(first))}`));
   check("a node shows where it stands", await waitFor(`${nodeNamed(keyOf(first))}?.dataset.state === 'running' && ${nodeNamed(keyOf(second))}?.dataset.state === 'queued'`), await $(`${nodeNamed(keyOf(first))}?.dataset.state`));
   check("the timeline says it started", await waitFor(`[...document.querySelectorAll('[data-testid="plan-step"]')].some((s) => s.dataset.kind === 'started' && s.textContent.includes(${JSON.stringify(keyOf(first))}))`));
