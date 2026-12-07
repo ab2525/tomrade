@@ -9,7 +9,7 @@
 .trace-row .t-ms { color: var(--meta); }
 .trace-row.failed { border-color: color-mix(in oklab, var(--danger) 40%, transparent); }
 .trace-row.failed summary, .trace-row.failed .t-tool { color: var(--danger); }
-.trace-row pre { margin: 0; padding: 6px 9px; border-top: 1px solid var(--border-soft); font-family: var(--font-mono); font-size: 11px; line-height: 1.5; color: var(--meta); overflow-x: auto; max-height: 180px; }
+.trace-row pre { margin: 0; padding: 6px 9px; border-top: 1px solid var(--border-soft); font-family: var(--font-mono); font-size: 11px; line-height: 1.5; color: var(--meta); white-space: pre-wrap; overflow-wrap: anywhere; overflow-y: auto; max-height: 180px; }
 .q-block p { margin: 0; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: var(--space-2); }
 .chip-opt { display: inline-flex; align-items: center; gap: 5px; font-family: var(--font-body); font-size: var(--text-sm); padding: 3px 11px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); color: var(--fg-2); cursor: pointer; }
