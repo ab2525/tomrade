@@ -451,7 +451,7 @@ export class NightShifts extends Service {
         return rule?.then.skip ? { ...node, suggested: false, why: w("ruleSkipped", { name: rule.name }) } : node;
       })
     });
-    const notCoding = w("notCoding");
+    const generalUnjudged = w("generalUnjudged");
     // The account's computers, when there are others: where each ticket would run is the rules' to say first.
     const devices = this.devices();
     const place: Placer | undefined = devices.some((d) => !d.self)
@@ -472,13 +472,13 @@ export class NightShifts extends Service {
       .sort((a, b) => a.name.localeCompare(b.name));
     const llm = this.home.get("llm");
     const worker = llm ? await llm.worker().catch(() => null) : null;
-    if (!llm || !worker?.ok) return ruled(readPlan(items, null, notCoding, w("planNoEngine"), place));
+    if (!llm || !worker?.ok) return ruled(readPlan(items, null, generalUnjudged, w("planNoEngine"), place));
     const system = planSystem(languageName(this.locale()), told.length > 0);
     const user = planUser(items, this.home.agent.brief(projectId), told);
     const asked = `${system}\n${user}`;
     const kept = this.plans.get(projectId);
     const { reply, failed } = await (!fresh && kept?.asked === asked ? kept.answer : this.askPlan(llm, projectId, asked, system, user));
-    return ruled(readPlan(items, reply, notCoding, w("planFailed", { detail: failed }), place));
+    return ruled(readPlan(items, reply, generalUnjudged, w("planFailed", { detail: failed }), place));
   }
 
   /** The account's computers as its service last read them; none where there is no account. */

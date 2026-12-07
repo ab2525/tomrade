@@ -566,6 +566,31 @@ describe("planning a run", () => {
     }
   });
 
+  it("suggests general work on the model's word, leaves it out with nothing to judge it, and a rule still outranks the model", async () => {
+    const { f, llm } = await bootWithReport();
+    try {
+      const board = f.ctx.boards.list(f.project.id)[0]!.id;
+      const general = (title: string) => f.items.create({ projectId: f.project.id, boardId: board, title, status: "todo", workType: "general", by: "human" });
+      const docs = general("Write the export docs");
+      const lease = general("Sign the lease");
+      // by key: two tickets made in the same instant come back in either order
+      const nodes = async () => Object.fromEntries((await f.ctx.nightShift.plan(f.project.id)).nodes.map((n) => [n.key, [n.suggested, n.why]]));
+      const unjudged = [false, "General work: nothing judged whether an agent can do it, so it is yours to pick"];
+      expect(await nodes()).toEqual({ [docs.key]: unjudged, [lease.key]: unjudged });
+      llm.planReply = { summary: "Write the docs.", suggested: [docs.key], excluded: [{ key: lease.key, why: "It needs your signature" }], dependencies: [] };
+      expect(await nodes()).toEqual({ [docs.key]: [true, null], [lease.key]: [false, "It needs your signature"] });
+      expect((llm.asked.at(-1) as unknown as { user: string }).user).toContain(`- ${docs.key} (todo; general;`);
+      f.ctx.nightShift.setRules(f.project.id, [{ id: "r1", name: "No documents", when: { workType: "general" }, then: { skip: true } }]);
+      expect((await nodes())[docs.key]).toEqual([false, "Left out by the rule “No documents”"]);
+      f.ctx.settings.set({ ...f.ctx.settings.get(), language: "zh" });
+      f.ctx.nightShift.setRules(f.project.id, []);
+      llm.working = false;
+      expect((await nodes())[docs.key]![1]).toBe("非编码工单：没有模型判断 Agent 能不能做，由你决定选不选");
+    } finally {
+      await f.ctx.fiber.dispose();
+    }
+  });
+
   it("falls back to the tickets when the model fails, and when there is none", async () => {
     const { f, llm } = await bootWithReport();
     try {

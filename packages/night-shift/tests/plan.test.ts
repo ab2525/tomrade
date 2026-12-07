@@ -1,19 +1,19 @@
 import { describe, expect, it } from "vitest";
 import type { Item } from "@tomradex/domain";
-import { PlanReply, planUser, readPlan } from "@tomradex/night-shift";
+import { PlanReply, planSystem, planUser, readPlan } from "@tomradex/night-shift";
 
 const item = (key: string, over: Partial<Item> = {}): Item =>
   ({ id: key, key, title: `Do ${key}`, body: null, kind: "ticket", workType: "coding", status: "todo", priority: 2, rank: 0, labels: [], blocks: [], blockedBy: [], ...over }) as Item;
 const reply = (over: Partial<PlanReply>): PlanReply => ({ summary: "", suggested: [], excluded: [], dependencies: [], concurrency: null, concurrencyWhy: "", ...over });
 
 describe("a plan with no model", () => {
-  it("takes To Do's coding work and says why it leaves general work out", () => {
-    const plan = readPlan([item("A"), item("B", { status: "backlog" }), item("C", { workType: "general" })], null, "needs a person");
+  it("takes To Do's coding work, and leaves general work out as nothing judged it", () => {
+    const plan = readPlan([item("A"), item("B", { status: "backlog" }), item("C", { workType: "general" })], null, "not judged");
     expect(plan.analyzed).toBe(false);
     expect(plan.nodes).toEqual([
       { itemId: "A", key: "A", suggested: true, why: null },
       { itemId: "B", key: "B", suggested: false, why: null },
-      { itemId: "C", key: "C", suggested: false, why: "needs a person" }
+      { itemId: "C", key: "C", suggested: false, why: "not judged" }
     ]);
     expect(plan.proposed).toEqual([]);
   });
@@ -38,9 +38,25 @@ describe("a model's plan", () => {
     expect(plan.nodes.map((n) => [n.key, n.suggested, n.why])).toEqual([["A", false, "needs a decision"], ["B", true, null]]);
   });
 
-  it("cannot put general work on the run, or name a ticket that is not there", () => {
-    const plan = readPlan([item("A"), item("G", { workType: "general" })], reply({ suggested: ["A", "G", "NOPE"] }), "needs a person");
-    expect(plan.nodes.map((n) => [n.key, n.suggested])).toEqual([["A", true], ["G", false]]);
+  it("cannot name a ticket that is not there", () => {
+    const plan = readPlan([item("A")], reply({ suggested: ["A", "NOPE"] }), "");
+    expect(plan.nodes.map((n) => [n.key, n.suggested])).toEqual([["A", true]]);
+  });
+
+  it("puts general work an agent can finish on the run, and leaves out what a person must do, with its reason", () => {
+    const items = [item("DOCS", { workType: "general" }), item("LEASE", { workType: "general" }), item("LATER", { workType: "general" })];
+    const plan = readPlan(items, reply({ suggested: ["DOCS"], excluded: [{ key: "LEASE", why: "It needs your signature" }] }), "not judged");
+    expect(plan.nodes).toEqual([
+      { itemId: "DOCS", key: "DOCS", suggested: true, why: null },
+      { itemId: "LEASE", key: "LEASE", suggested: false, why: "It needs your signature" },
+      // looked at and simply not picked: the model judged it, so the fixed sentence does not apply
+      { itemId: "LATER", key: "LATER", suggested: false, why: null }
+    ]);
+  });
+
+  it("general work both suggested and excluded stays out", () => {
+    const plan = readPlan([item("G", { workType: "general" })], reply({ suggested: ["G"], excluded: [{ key: "G", why: "needs an account" }] }), "not judged");
+    expect(plan.nodes[0]).toMatchObject({ suggested: false, why: "needs an account" });
   });
 
   it("a ticket both suggested and excluded stays out", () => {
@@ -68,6 +84,19 @@ describe("a model's plan", () => {
   it("a mangled reply costs only the part that was mangled", () => {
     const parsed = PlanReply.parse({ summary: 3, suggested: ["A"], excluded: "none", dependencies: [{ before: 1 }] });
     expect(parsed).toEqual({ summary: "", suggested: ["A"], excluded: [], dependencies: [], concurrency: null, concurrencyWhy: "", devices: [] });
+  });
+});
+
+describe("what the planner is told", () => {
+  it("to tell general work a person must do from work a person only has to accept", () => {
+    const system = planSystem("English");
+    expect(system).toContain("work a person must do, and work an agent can do that a person only has to accept");
+    expect(system).toContain("no account, money, signature, decision or action outside the project");
+    expect(system).not.toContain("Each ticket gets its own agent and pull request");
+  });
+
+  it("which tickets are general", () => {
+    expect(planUser([item("G", { workType: "general" })], null)).toContain("- G (todo; general; priority 2)");
   });
 });
 

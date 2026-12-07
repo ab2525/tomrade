@@ -83,10 +83,11 @@ const line = (item: Item): string => {
 
 export const planSystem = (language: string, devices = false): string =>
   [
-    "You plan an unattended run of coding agents over a project's backlog. Each ticket gets its own agent and pull request, and nobody watches them work.",
+    "You plan an unattended run of agents over a project's backlog. Each ticket gets its own agent, and nobody watches them work. A coding ticket ends in a pull request; a general ticket ends in files and a report its agent hands in for acceptance.",
     "Choose what can safely run unattended, and find dependencies the backlog does not record.",
     "- suggested: keys of tickets an agent can finish alone. Prefer To Do and high priority. Leave the list short when little qualifies.",
-    "- excluded: keys left out on purpose, each with why: it needs a person's decision, an account, money, legal work or something outside the code, or it is too vague to finish alone. Only for tickets you looked at and rejected.",
+    "  A general ticket covers two kinds of work, and you must tell them apart: work a person must do, and work an agent can do that a person only has to accept. Suggest one only when its result is a file or document an agent can write from the ticket and what the project already holds, and it needs no account, money, signature, decision or action outside the project. When unsure, leave it out.",
+    "- excluded: keys left out on purpose, each with why: it needs a person's decision, an account, money, legal work or something an agent cannot do from here, or it is too vague to finish alone. For a general ticket a person must do, say what it needs of them. Only for tickets you looked at and rejected.",
     "- dependencies: a ticket that truly must land before another, because the later one builds on its result. Not mere relatedness. Do not repeat the ones listed.",
     "- concurrency: how many of the suggested tickets should run at once, 1 to 8. Tickets at work at once cannot see each other's changes, so go lower when they touch the same code, and higher when they are far apart.",
     "- concurrencyWhy: one short sentence on why that number.",
@@ -146,19 +147,20 @@ function reaches(blocks: ReadonlyMap<string, readonly string[]>, from: string, t
 }
 
 /**
- * The plan the person sees. A model's word only ever narrows what its facts allow: general work never runs unattended,
- * a key it made up is dropped, and a dependency that repeats one or would close a loop is not offered. Without a reply
- * the plan is the backlog's own: the coding tickets in To Do.
+ * The plan the person sees. A key the model made up is dropped, and a dependency that repeats one or would close a loop
+ * is not offered. General work is some of it a person's to do and some an agent's, which only a model can tell apart:
+ * it is suggested on a model's word alone. Without a reply the plan is the backlog's own, the coding tickets in To Do,
+ * and general work says that nothing judged it.
  */
-export function readPlan(items: Item[], reply: PlanReply | null, notCoding: string, why: string | null = null, place?: Placer): ShiftPlan {
+export function readPlan(items: Item[], reply: PlanReply | null, generalUnjudged: string, why: string | null = null, place?: Placer): ShiftPlan {
   const open = planCandidates(items);
   const byKey = new Map(open.map((item) => [item.key, item]));
   const suggested = reply ? new Set(reply.suggested) : null;
   const excluded = new Map((reply?.excluded ?? []).map((e) => [e.key, e.why]));
   const picked = new Map((reply?.devices ?? []).map((d) => [d.key, d]));
   const nodes = open.map((item): PlanNode => {
-    if (item.workType !== "coding") return { itemId: item.id, key: item.key, suggested: false, why: excluded.get(item.key) || notCoding };
     const left = excluded.get(item.key) ?? null;
+    if (item.workType !== "coding") return { itemId: item.id, key: item.key, suggested: !left && !!suggested?.has(item.key), why: left || (reply ? null : generalUnjudged) };
     const node: PlanNode = { itemId: item.id, key: item.key, suggested: !left && (suggested ? suggested.has(item.key) : item.status === "todo"), why: left || null };
     return place ? { ...node, ...place(item, picked.get(item.key) ?? null) } : node;
   });

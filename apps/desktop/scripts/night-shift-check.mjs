@@ -51,7 +51,7 @@ const run = async () => {
     if (!opts.system.startsWith("You plan")) throw new Error("no judgement in this check");
     await planHeld;
     if (planRefusal) throw new Error(planRefusal);
-    return { summary: "Ship the export.", concurrency: 3, concurrencyWhy: "They touch different code.", suggested: suggesting, excluded: [], dependencies: [{ before: second.key, after: later.key, why: "It documents what the later one changes" }], devices: placing };
+    return { summary: "Ship the export.", concurrency: 3, concurrencyWhy: "They touch different code.", suggested: suggesting, excluded: [{ key: general.key, why: "It needs your signature" }], dependencies: [{ before: second.key, after: later.key, why: "It documents what the later one changes" }], devices: placing };
   };
   /** Tickets the planner would run on another computer. */
   let placing = [];
@@ -124,7 +124,7 @@ const run = async () => {
   const nodeChosen = (key) => `${nodeNamed(key)}?.classList.contains('is-chosen')`;
   check("the dialog opens on the graph, with every open ticket", await waitFor(`document.querySelectorAll('[data-testid="plan-node"]').length === 4`), await $(`document.querySelectorAll('[data-testid="plan-node"]').length`));
   check("the plan says the agent ran", await waitFor(`${text("plan-summary")}.includes('Ship the export')`), await $(text("plan-summary")));
-  check("the suggested ticket is chosen, the excluded one is not, and it says why", await $(`${nodeChosen(keyOf(first))} && ${nodeChosen(keyOf(second))} && !${nodeChosen(keyOf(later))} && !${nodeChosen(keyOf(general))} && ${nodeNamed(keyOf(general))}.textContent.includes('Not coding work')`));
+  check("the suggested ticket is chosen, the excluded one is not, and it says why", await $(`${nodeChosen(keyOf(first))} && ${nodeChosen(keyOf(second))} && !${nodeChosen(keyOf(later))} && !${nodeChosen(keyOf(general))} && ${nodeNamed(keyOf(general))}.textContent.includes('It needs your signature')`));
   await sleep(800);
   await shot("plan-graph");
   const size = await $(`(() => { const s = document.querySelector('.palette').getBoundingClientRect(); const g = ${test("plan-graph")}.getBoundingClientRect(); return { sheet: s.width, graph: g.height, bottom: g.bottom, foot: document.querySelector('.dlg-foot').getBoundingClientRect().top }; })()`);
