@@ -404,8 +404,8 @@ function WorkerTable({ rows }: { rows: WorkerUsage[] }) {
         </thead>
         <tbody>
           {rows.map((r) => (
-            <tr key={`${r.source} ${r.purpose ?? ""}`} data-source={r.source} data-purpose={r.purpose ?? ""}>
-              <td>{r.title}</td>
+            <tr key={`${r.source} ${r.purpose ?? ""} ${r.role}`} data-source={r.source} data-purpose={r.purpose ?? ""} data-role={r.role}>
+              <td>{r.title}{r.role === "advisor" && <span className="usage-cell-sub">{t("usage.asAdvisor")}</span>}</td>
               <td>{purposeName(r.purpose, t)}</td>
               <td className="num">{number(r.calls)}{r.failed > 0 && <span className="usage-cell-sub">{t("usage.failedCount", { n: r.failed })}</span>}</td>
               <td className="num">{number(r.inputTokens)}</td>

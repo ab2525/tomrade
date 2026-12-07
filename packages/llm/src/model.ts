@@ -1,6 +1,7 @@
 import type { z } from "zod";
 
-export type LlmRole = "worker";
+/** `advisor` answers the calls a caller marks as judgements; unset, the worker does. */
+export type LlmRole = "worker" | "advisor";
 export type InputModality = "image" | "audio" | "video" | "pdf";
 export type OutputModality = "image" | "audio";
 export interface MediaData { mime: string; base64: string; name: string }

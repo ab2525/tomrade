@@ -1,4 +1,5 @@
 import type { ProjectDb } from "@tomradex/db";
+import type { LlmRole } from "./model.js";
 
 /** What a worker call was for; the Usage pane names each one. A plugin's call is `plugin:<plugin id>:<its label>`. */
 export type WorkerPurpose = "plan" | "gaps" | "similar" | "dependencies" | "inbox" | "playbook" | "branch" | "brief" | "night-shift" | "watchdog" | `plugin:${string}`;
@@ -18,6 +19,8 @@ export interface WorkerCall extends WorkerSpend {
   /** The profile's or local agent's name when the call ran. */
   title: string;
   purpose: string | null;
+  /** The role the call asked for; an advisor call the worker answered is recorded as the worker's. Absent, the worker. */
+  role?: LlmRole;
   ok: boolean;
   /** How long the call took; absent for calls recorded before Tomrade timed them. */
   durationMs?: number | null;
@@ -37,11 +40,12 @@ export interface WorkerUsageTotals extends WorkerSpend {
   duration: WorkerDuration | null;
 }
 
-/** Worker calls from one source for one purpose. */
+/** Worker calls from one source for one purpose, in one role. */
 export interface WorkerUsage extends WorkerUsageTotals {
   source: string;
   title: string;
   purpose: string | null;
+  role: LlmRole;
 }
 
 /** Worker calls for one purpose, across every source. */
@@ -98,6 +102,11 @@ export const WORKER_CALLS_MIGRATIONS = [
     // Version 2 belongs to the refused-media table in the same "llm" namespace.
     version: 3,
     up: `ALTER TABLE ${TABLE} ADD COLUMN duration_ms INTEGER`
+  },
+  {
+    // Rows from before the advisor role stay null: the worker answered them.
+    version: 4,
+    up: `ALTER TABLE ${TABLE} ADD COLUMN role TEXT`
   }
 ];
 export const WORKER_CALLS_TABLES = { [TABLE]: { export: false as const } };
@@ -112,6 +121,7 @@ interface Row {
   outputTokens: number;
   ok: number;
   durationMs: number | null;
+  role: LlmRole | null;
 }
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -181,17 +191,18 @@ const totalsOf = (b: Bucket): WorkerUsageTotals => {
 
 /** One window's sources and purposes, from the rows that fall inside it. */
 function aggregate(rows: Row[], from: number, to: number): { sources: WorkerUsage[]; purposes: WorkerPurposeUsage[]; totals: WorkerUsageTotals } {
-  const sources = new Map<string, { bucket: Bucket; source: string; purpose: string | null; title: string; lastAt: number }>();
+  const sources = new Map<string, { bucket: Bucket; source: string; purpose: string | null; role: LlmRole; title: string; lastAt: number }>();
   const purposes = new Map<string | null, Bucket>();
   const totals = bucket();
   for (const row of rows) {
     if (row.at < from || row.at > to) continue;
     add(totals, row);
     // The title is the source's current name: the latest row that named it.
-    const key = `${row.source}\u0000${row.purpose ?? ""}`;
+    const role = row.role ?? "worker";
+    const key = `${row.source}\u0000${row.purpose ?? ""}\u0000${role}`;
     let source = sources.get(key);
     if (!source) {
-      source = { bucket: bucket(), source: row.source, purpose: row.purpose, title: row.title, lastAt: row.at };
+      source = { bucket: bucket(), source: row.source, purpose: row.purpose, role, title: row.title, lastAt: row.at };
       sources.set(key, source);
     }
     if (row.at >= source.lastAt) {
@@ -208,7 +219,7 @@ function aggregate(rows: Row[], from: number, to: number): { sources: WorkerUsag
   }
   return {
     sources: [...sources.values()]
-      .map(({ bucket, source, purpose, title }) => ({ source, title, purpose, ...totalsOf(bucket) }))
+      .map(({ bucket, source, purpose, role, title }) => ({ source, title, purpose, role, ...totalsOf(bucket) }))
       .sort((a, b) => b.inputTokens - a.inputTokens || b.calls - a.calls || a.title.localeCompare(b.title)),
     purposes: [...purposes.entries()]
       .map(([purpose, b]) => ({ purpose, ...totalsOf(b) }))
@@ -222,8 +233,8 @@ export class WorkerCallLog {
 
   record(call: WorkerCall): void {
     this.db
-      .prepare(`INSERT INTO ${TABLE} (at, source, title, purpose, input_tokens, cache_read_tokens, output_tokens, ok, duration_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(call.at, call.source, call.title, call.purpose, call.inputTokens, call.cacheReadTokens, call.outputTokens, call.ok ? 1 : 0, call.durationMs ?? null);
+      .prepare(`INSERT INTO ${TABLE} (at, source, title, purpose, input_tokens, cache_read_tokens, output_tokens, ok, duration_ms, role) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(call.at, call.source, call.title, call.purpose, call.inputTokens, call.cacheReadTokens, call.outputTokens, call.ok ? 1 : 0, call.durationMs ?? null, call.role ?? "worker");
   }
 
   /** Today, the last seven days and the requested range, by source and purpose, most input first. */
@@ -234,7 +245,7 @@ export class WorkerCallLog {
     const from = shiftDays(today, -(dayCount - 1));
     const since = Math.min(weekFrom, from);
     const rows = this.db
-      .prepare(`SELECT at, source, title, purpose, input_tokens AS inputTokens, cache_read_tokens AS cacheReadTokens, output_tokens AS outputTokens, ok, duration_ms AS durationMs FROM ${TABLE} WHERE at >= ? ORDER BY at`)
+      .prepare(`SELECT at, source, title, purpose, input_tokens AS inputTokens, cache_read_tokens AS cacheReadTokens, output_tokens AS outputTokens, ok, duration_ms AS durationMs, role FROM ${TABLE} WHERE at >= ? ORDER BY at`)
       .all(since) as Row[];
     const range = aggregate(rows, from, now);
     const days_ = localDays(from, dayCount).map((at) => {

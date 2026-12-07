@@ -52,6 +52,8 @@ export interface CompletionRequest {
   repair?: boolean;
   /** What the call is for, so the Usage pane can say what the worker spent on what. */
   purpose?: WorkerPurpose;
+  /** "advisor" for a judgement worth a stronger model: the advisor profile answers when one is set, else the worker. Absent, the worker. */
+  role?: LlmRole;
   /**
    * Asks an agent signed in on this computer first, this one if it can answer, and the worker if none does. Set to
    * follow the person's default engine, as a conversation does; a worker they picked by hand still wins.
@@ -203,7 +205,8 @@ export interface WorkerTest {
 /**
  * The model seam. An engine picks its own profile per thread (falling back to
  * the first configured one); `worker` is what compound tools and workflow
- * steps generate content with — often cheaper.
+ * steps generate content with — often cheaper; `advisor`, when set, answers
+ * the calls marked as judgements, and is the worker otherwise.
  */
 export interface LlmService extends LLMProvider {
   for(role: LlmRole): ChatModel;
@@ -278,19 +281,22 @@ export type ModelProfile = z.infer<typeof modelProfileSchema>;
 
 export interface ModelsSettings {
   profiles: ModelProfile[];
-  /** worker: "" picks for itself (the first profile, else a ready lent model), a profile id, or `lent:<id>`. */
-  roles: { worker: string };
+  /**
+   * worker: "" picks for itself (the first profile, else a ready lent model), a profile id, or `lent:<id>`.
+   * advisor: a profile id for the calls marked as judgements; "" (or a profile since removed) leaves them to the worker.
+   */
+  roles: { worker: string; advisor?: string };
 }
 
 export const MODELS_SECTION: SettingsSection<ModelsSettings> = {
   id: "models",
   title: "Models",
-  description: "Model profiles. Each engine picks its own per thread, in Engines below; the worker role generates content inside tools and can be cheaper.",
+  description: "Model profiles. Each engine picks its own per thread, in Engines below; the worker role generates content inside tools and can be cheaper, the advisor role answers the calls marked as judgements.",
   schema: z.object({
     profiles: z.array(modelProfileSchema).default([]),
-    roles: z.object({ worker: z.string().default("") }).default({ worker: "" })
+    roles: z.object({ worker: z.string().default(""), advisor: z.string().default("") }).default({ worker: "", advisor: "" })
   }),
-  defaults: { profiles: [], roles: { worker: "" } },
+  defaults: { profiles: [], roles: { worker: "", advisor: "" } },
   order: 10
 };
 
@@ -477,7 +483,14 @@ export class Llm extends Service implements LlmService {
 
   private profileFor(role: LlmRole): ModelProfile | undefined {
     const { profiles, roles } = this.models();
-    return profiles.find((p) => p.id === roles[role]) ?? profiles[0];
+    if (role === "advisor") return this.advisorProfile() ?? this.profileFor("worker");
+    return profiles.find((p) => p.id === roles.worker) ?? profiles[0];
+  }
+
+  /** The profile the person picked as advisor, while it still exists. */
+  private advisorProfile(): ModelProfile | undefined {
+    const { profiles, roles } = this.models();
+    return roles.advisor ? profiles.find((p) => p.id === roles.advisor) : undefined;
   }
 
   ready(): LlmStatus {
@@ -667,6 +680,18 @@ export class Llm extends Service implements LlmService {
   }
 
   async completeJson<T>(schema: z.ZodType<T>, request: CompletionRequest): Promise<T> {
+    const advisor = request.role === "advisor" ? this.advisorProfile() : undefined;
+    if (advisor) {
+      const began = Date.now();
+      try {
+        return await this.askProfile(advisor, "advisor", schema, request);
+      } catch (err) {
+        if (err instanceof NotAModelFailure || request.signal?.aborted) throw err;
+        // a judgement from the worker beats none; the failure shows in Usage
+        this.ctx.logger.warn(`advisor ${advisor.title || advisor.model} could not answer, so the worker is asked: ${errorMessage(err)}`);
+        if (request.timeoutMs !== undefined) request = { ...request, timeoutMs: Math.max(0, request.timeoutMs - (Date.now() - began)) };
+      }
+    }
     const agent = await this.preferredAgent(request);
     let refusal: unknown;
     if (agent) {
@@ -686,7 +711,7 @@ export class Llm extends Service implements LlmService {
     if (source.kind === "lent" && source.insteadOf !== undefined) return this.askStandIn(source.lent, source.insteadOf, schema, request);
     const began = Date.now();
     try {
-      return await (source.kind === "lent" ? this.askLent(source.lent, schema, request) : this.askProfile(source.profile, schema, request));
+      return await (source.kind === "lent" ? this.askLent(source.lent, schema, request) : this.askProfile(source.profile, "worker", schema, request));
     } catch (err) {
       if (err instanceof NotAModelFailure || request.signal?.aborted) throw err;
       if (source.kind === "profile") this.cooling.set(testKey(source.profile), { until: Date.now() + WORKER_COOLDOWN_MS, why: err });
@@ -697,9 +722,9 @@ export class Llm extends Service implements LlmService {
     }
   }
 
-  private askProfile<T>(profile: ModelProfile, schema: z.ZodType<T>, request: CompletionRequest): Promise<T> {
-    const label = `Worker model ${profile.title || profile.model} (${profile.model}, Settings → Assistant)`;
-    return this.tallied(`profile:${profile.id}`, profile.title || profile.model, request, (spent) => completeJson(this.for("worker"), schema, request, label, spent));
+  private askProfile<T>(profile: ModelProfile, role: LlmRole, schema: z.ZodType<T>, request: CompletionRequest): Promise<T> {
+    const label = `${role === "advisor" ? "Advisor" : "Worker"} model ${profile.title || profile.model} (${profile.model}, Settings → Assistant)`;
+    return this.tallied(`profile:${profile.id}`, profile.title || profile.model, role, request, (spent) => completeJson(this.for(role), schema, request, label, spent));
   }
 
   /** An agent's answer in place of a worker that cannot give one. When it fails too, `why` is what the caller hears: the worker is what the person has to fix. */
@@ -716,7 +741,7 @@ export class Llm extends Service implements LlmService {
 
   private askLent<T>(lent: LentModel, schema: z.ZodType<T>, request: CompletionRequest): Promise<T> {
     return this.lentSlot(
-      () => this.tallied(`lent:${lent.id}`, lent.title, request, (spent) => completeJson(lent.model, schema, request, `${lent.title} (signed in on this computer)`, spent)),
+      () => this.tallied(`lent:${lent.id}`, lent.title, "worker", request, (spent) => completeJson(lent.model, schema, request, `${lent.title} (signed in on this computer)`, spent)),
       request.signal
     );
   }
@@ -735,7 +760,7 @@ export class Llm extends Service implements LlmService {
   }
 
   /** One worker call, its tokens kept for the Usage pane. Keeping them never fails the call. */
-  private async tallied<T>(source: string, title: string, request: CompletionRequest, call: (spent: WorkerSpend) => Promise<T>): Promise<T> {
+  private async tallied<T>(source: string, title: string, role: LlmRole, request: CompletionRequest, call: (spent: WorkerSpend) => Promise<T>): Promise<T> {
     const at = Date.now();
     const spent: WorkerSpend = { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 };
     let ok = false;
@@ -745,7 +770,7 @@ export class Llm extends Service implements LlmService {
       return out;
     } finally {
       try {
-        this.calls?.record({ at, source, title, purpose: request.purpose ?? null, ...spent, ok, durationMs: Date.now() - at });
+        this.calls?.record({ at, source, title, purpose: request.purpose ?? null, role, ...spent, ok, durationMs: Date.now() - at });
       } catch (err) {
         this.ctx.logger.warn(`worker usage not recorded: ${errorMessage(err)}`);
       }

@@ -96,7 +96,8 @@ export function AssistantPane({
 
   const remove = (id: string) => {
     const profiles = models.profiles.filter((p) => p.id !== id);
-    saveModels({ profiles, roles: { worker: models.roles.worker === id ? "" : models.roles.worker } });
+    const clear = (picked: string | undefined) => (picked === id ? "" : picked ?? "");
+    saveModels({ profiles, roles: { worker: clear(models.roles.worker), advisor: clear(models.roles.advisor) } });
   };
 
   const row = (e: EngineView) => (
@@ -262,7 +263,7 @@ export function AssistantPane({
   );
 }
 
-/** Which model answers the tools' own calls: a profile, or an agent signed in on this machine. Nothing to pick from, nothing to show. */
+/** Which model answers the tools' own calls — a profile, or an agent signed in on this machine — and which profile answers their judgements. Nothing to pick from, nothing to show. */
 function WorkerRole({ models, onSave }: { models: ModelsSettings; onSave: (next: ModelsSettings) => void }) {
   const { t } = useI18n();
   // An agent's first sign-in check can take a model call; look again until each has answered.
@@ -278,7 +279,7 @@ function WorkerRole({ models, onSave }: { models: ModelsSettings; onSave: (next:
           id="role-worker"
           className="input"
           value={models.roles.worker}
-          onChange={(e) => onSave({ ...models, roles: { worker: e.target.value } })}
+          onChange={(e) => onSave({ ...models, roles: { ...models.roles, worker: e.target.value } })}
         >
           <option value="">{t("settingsDialog.workerAuto")}</option>
           {models.profiles.map((p) => (
@@ -299,6 +300,26 @@ function WorkerRole({ models, onSave }: { models: ModelsSettings; onSave: (next:
           </span>
         )}
       </div>
+      {models.profiles.length > 0 && (
+        <div className="field">
+          <label htmlFor="role-advisor">{t("settingsDialog.advisorRoleLabel")}</label>
+          <select
+            id="role-advisor"
+            className="input"
+            // a profile since removed reads as unset, as the backend treats it
+            value={models.profiles.some((p) => p.id === models.roles.advisor) ? models.roles.advisor : ""}
+            onChange={(e) => onSave({ ...models, roles: { ...models.roles, advisor: e.target.value } })}
+          >
+            <option value="">{t("settingsDialog.advisorSameAsWorker")}</option>
+            {models.profiles.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.title || p.model}
+              </option>
+            ))}
+          </select>
+          <span className="meta-txt">{t("settingsDialog.advisorRoleHelp")}</span>
+        </div>
+      )}
     </div>
   );
 }

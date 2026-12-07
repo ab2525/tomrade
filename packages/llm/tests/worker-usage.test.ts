@@ -4,11 +4,11 @@
  * source and purpose, for the Usage pane.
  */
 import { Context } from "cordis";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { Db } from "@tomradex/db";
 import { Settings } from "@tomradex/settings";
-import { Llm, type ChatEvent, type ChatModel } from "@tomradex/llm";
+import { Llm, collect, userMessage, type ChatEvent, type ChatModel } from "@tomradex/llm";
 import os from "node:os";
 import path from "node:path";
 
@@ -79,4 +79,61 @@ it("answers the call when its numbers cannot be kept", async () => {
   ctx.db.hub.exec("DROP TABLE plugin_llm_worker_calls");
   expect(await ctx.llm.completeJson(schema, { system: "s", user: "u", purpose: "inbox" })).toEqual({ n: 4 });
   expect(() => llm.workerUsage()).toThrow();
+});
+
+describe("the advisor role", () => {
+  const profile = (id: string, model: string) => ({ id, title: id, provider: "openai-compatible", baseURL: "http://localhost/v1", apiKey: "k", model });
+  /** Each model answers with its own number; `down` models fail. */
+  function serve(down: string[] = []): string[] {
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", async (_url: string, init: { body: string }) => {
+      const model = (JSON.parse(init.body) as { model: string }).model;
+      asked.push(model);
+      if (down.includes(model)) return new Response("overloaded", { status: 400 });
+      const n = model === "strong" ? 9 : 1;
+      return new Response(`data: {"choices":[{"delta":{"content":"{\\"n\\":${n}}"}}]}\n\ndata: {"choices":[],"usage":{"prompt_tokens":100,"completion_tokens":5}}\n\ndata: [DONE]\n\n`, { status: 200 });
+    });
+    return asked;
+  }
+  async function withRoles(roles: { worker: string; advisor?: string }) {
+    const env = await setup();
+    env.ctx.settings.set({ ...env.ctx.settings.get(), models: { profiles: [profile("cheap", "cheap"), profile("strong", "strong")], roles } });
+    return env;
+  }
+
+  it("answers the calls marked as judgements, and Usage says it did", async () => {
+    const { ctx, llm } = await withRoles({ worker: "cheap", advisor: "strong" });
+    const asked = serve();
+    expect(await ctx.llm.completeJson(schema, { system: "s", user: "u", purpose: "plan", role: "advisor" })).toEqual({ n: 9 });
+    expect(await ctx.llm.completeJson(schema, { system: "s", user: "u", purpose: "plan" })).toEqual({ n: 1 });
+    expect(asked).toEqual(["strong", "cheap"]);
+    expect(llm.workerUsage().today.map((r) => [r.source, r.role])).toEqual(expect.arrayContaining([["profile:strong", "advisor"], ["profile:cheap", "worker"]]));
+  });
+
+  it("leaves them to the worker when unset or its profile is gone", async () => {
+    for (const roles of [{ worker: "cheap" }, { worker: "cheap", advisor: "" }, { worker: "cheap", advisor: "removed" }]) {
+      const { ctx, llm } = await withRoles(roles);
+      const asked = serve();
+      expect(await ctx.llm.completeJson(schema, { system: "s", user: "u", role: "advisor" })).toEqual({ n: 1 });
+      expect(asked).toEqual(["cheap"]);
+      expect(llm.workerUsage().today).toMatchObject([{ source: "profile:cheap", role: "worker" }]);
+    }
+  });
+
+  it("hands the call to the worker when the advisor cannot answer", async () => {
+    const { ctx, llm } = await withRoles({ worker: "cheap", advisor: "strong" });
+    const asked = serve(["strong"]);
+    expect(await ctx.llm.completeJson(schema, { system: "s", user: "u", role: "advisor", repair: false })).toEqual({ n: 1 });
+    expect(asked.at(-1)).toBe("cheap");
+    expect(llm.workerUsage().today).toEqual(expect.arrayContaining([expect.objectContaining({ source: "profile:strong", role: "advisor", failed: 1 })]));
+  });
+
+  it("chats through llm.for(\"advisor\"), the worker's model while none is picked", async () => {
+    const asked = serve();
+    const picked = await withRoles({ worker: "cheap", advisor: "strong" });
+    await collect(picked.ctx.llm.for("advisor").chat({ system: "s", messages: [userMessage("u")] }));
+    const unset = await withRoles({ worker: "cheap" });
+    await collect(unset.ctx.llm.for("advisor").chat({ system: "s", messages: [userMessage("u")] }));
+    expect(asked).toEqual(["strong", "cheap"]);
+  });
 });
