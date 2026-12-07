@@ -162,6 +162,40 @@ describe("ctx.files", { timeout: 30_000 }, () => {
     }
   });
 
+  it("saves a text file from the caller's working directory, and an Office document by upload", async () => {
+    const { ctx, items, project, board } = await machine();
+    try {
+      const ticket = items.create({ projectId: project.id, boardId: board.id, title: "Deliver the brief", workType: "general", by: "human" });
+      const work = path.join(root, `work-${n++}`);
+      fs.mkdirSync(path.join(work, "out"), { recursive: true });
+      fs.writeFileSync(path.join(work, "out", "brief.md"), "# Brief\n\nLong text.");
+      fs.writeFileSync(path.join(work, "out", "deck.pptx"), Buffer.from([0x50, 0x4b, 3, 4, 0, 0]));
+      const outside = path.join(root, `secret-${n++}.md`);
+      fs.writeFileSync(outside, "secret");
+      const client = { by: "ai:test" as const, projectId: project.id, roots: async () => [work] };
+      type Saved = { fileId: string; versionId: string; path: string };
+
+      const brief = (await ctx.tools.execute("write_file", { itemId: ticket.key, sourcePath: "out/brief.md", message: "First draft" }, client)) as Saved;
+      expect(brief.path).toBe(`${board.name}/brief.md`);
+      expect((await ctx.files.readVersion(project.id, { fileId: brief.fileId, versionId: brief.versionId }))?.body).toBe("# Brief\n\nLong text.");
+      const renamed = (await ctx.tools.execute("write_file", { path: "docs/final.md", sourcePath: path.join(work, "out", "brief.md") }, client)) as Saved;
+      expect(renamed.path).toBe("docs/final.md");
+
+      const deck = (await ctx.tools.execute("upload_file", { sourcePath: "out/deck.pptx" }, client)) as Saved;
+      expect((await ctx.files.read(project.id, deck.path))?.encoding).toBe("base64");
+
+      const refuse = (args: Record<string, unknown>, why: RegExp) =>
+        expect(ctx.tools.execute("write_file", args, client)).rejects.toThrow(why);
+      await refuse({ sourcePath: outside }, /outside the working directory/);
+      await refuse({ path: "x.md" }, /exactly one/);
+      await refuse({ path: "x.md", content: "x", sourcePath: "out/brief.md" }, /exactly one/);
+      await refuse({ content: "x" }, /Give a path/);
+      await refuse({ sourcePath: "out/deck.pptx" }, /upload_file/);
+    } finally {
+      await ctx.fiber.dispose();
+    }
+  });
+
   it("lands a ticket's files in a folder named after its workstream", async () => {
     const { ctx, items, boards, project, board } = await machine();
     try {

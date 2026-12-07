@@ -6,7 +6,7 @@ import { defineTool, requireProjectId, type ToolInvocation } from "@tomradex/too
 import { formatSize, shortDate } from "./agent-index.js";
 import { BINARY_LIMIT } from "./git-store.js";
 import { listingAt } from "./git-sync.js";
-import { mimeOf } from "./mime.js";
+import { looksBinary, mimeOf } from "./mime.js";
 import type { Files } from "./service.js";
 import type { FileContent, FileEntry, FilesAgentPolicy } from "./types.js";
 
@@ -17,8 +17,9 @@ const READ_DEFAULT = 48 * 1024;
 const READ_CEILING = 256 * 1024;
 const LIBRARY = "The project's Files library — its documents, notes and references, not the code repository.";
 
-/** What upload_file takes: media a ticket shows or delivers, never text (write_file) or anything executable. */
-const UPLOADABLE = /^(image|audio|video)\/|^application\/(pdf|zip)$/;
+/** What upload_file takes: media and documents a ticket shows or delivers, never text (write_file) or anything executable. */
+const UPLOADABLE = /^(image|audio|video)\/|^application\/(pdf|zip|vnd\.openxmlformats-officedocument\.[a-z.]+)$/;
+const LIMIT_MB = BINARY_LIMIT / (1024 * 1024);
 
 const inside = (root: string, file: string): boolean => {
   const rel = nodePath.relative(root, file);
@@ -41,6 +42,11 @@ async function sourceFile(given: string, inv: ToolInvocation): Promise<string> {
   if (!real.some((root) => inside(root, file))) throw new Error(`${given} is outside the working directory (${roots.join(", ")})`);
   if (!fs.statSync(file).isFile()) throw new Error(`${given} is not a file`);
   return file;
+}
+
+function readSource(file: string, name: string): Buffer {
+  if (fs.statSync(file).size > BINARY_LIMIT) throw new Error(`${name} is larger than ${LIMIT_MB} MB`);
+  return fs.readFileSync(file);
 }
 
 const listed = (entries: FileEntry[], policy: FilesAgentPolicy): FileEntry[] =>
@@ -199,18 +205,26 @@ export function registerTools(ctx: Context, files: Files): void {
       name: "write_file",
       title: "Write a project file",
       description:
-        "Save text into the project's Files store as a new version, creating folders as needed. Returns the file's stable fileId and the immutable versionId of what was saved — pass both to add_delivery_resource to make it a ticket's material or output artifact. Give itemId for a ticket's own files: the path is then placed in the ticket's workstream folder, where its artifacts belong. Paths are relative and no segment may start with a dot.",
+        "Save text into the project's Files store as a new version, creating folders as needed. Returns the file's stable fileId and the immutable versionId of what was saved — pass both to add_delivery_resource to make it a ticket's material or output artifact. Give itemId for a ticket's own files: the path is then placed in the ticket's workstream folder, where its artifacts belong. Paths are relative and no segment may start with a dot. " +
+        `A text file you already have on disk goes as sourcePath instead of content (preferred: the text never passes through the conversation); it must be inside your working directory, at most ${LIMIT_MB} MB.`,
       input: z.object({
         projectId: z.string().optional(),
         itemId: z.string().optional().describe("The ticket the file is for — its id, or its key such as TOM-12; its workstream folder becomes the path's root"),
-        path: z.string().describe("Where to save, e.g. docs/brief.md — or brief.md inside the ticket's workstream folder when itemId is given"),
-        content: z.string(),
+        path: z.string().optional().describe("Where to save, e.g. docs/brief.md — or brief.md inside the ticket's workstream folder when itemId is given. Defaults to the source file's name; required with content"),
+        content: z.string().optional().describe("The text, when it is not already in a file"),
+        sourcePath: z.string().optional().describe("A text file inside your working directory, absolute or relative to it"),
         message: z.string().optional().describe("What changed, shown in the file's history")
       }),
       execute: async (args, inv) => {
         const projectId = requireProjectId("write_file", args.projectId, inv);
-        const path = args.itemId ? files.pathFor(projectId, args.itemId, args.path) : args.path;
-        const saved = await files.write(projectId, path, args.content, args.message ? { message: args.message } : {});
+        if ((args.content === undefined) === (args.sourcePath === undefined)) throw new Error("Give exactly one of content or sourcePath");
+        const source = args.sourcePath ? await sourceFile(args.sourcePath, inv) : null;
+        const name = args.path ?? (source ? nodePath.basename(source) : null);
+        if (!name) throw new Error("Give a path to save the content under");
+        const body = source ? readSource(source, name) : args.content!;
+        if (Buffer.isBuffer(body) && looksBinary(body)) throw new Error(`${name} is not text; save it with upload_file`);
+        const path = args.itemId ? files.pathFor(projectId, args.itemId, name) : name;
+        const saved = await files.write(projectId, path, body, args.message ? { message: args.message } : {});
         // Ids first: a run's one-line summary of this result keeps them even when a long path is cut.
         return { fileId: saved.fileId, versionId: saved.versionId, size: saved.size, path: saved.path };
       }
@@ -222,8 +236,8 @@ export function registerTools(ctx: Context, files: Files): void {
       name: "upload_file",
       title: "Upload a binary project file",
       description:
-        "Save an image, PDF, audio, video or zip into the project's Files store as a new version — a screenshot for a ticket, a delivered PDF. Text goes through write_file. " +
-        `Give sourcePath for a file in your working directory (preferred: the bytes never pass through the conversation), or base64 with path. At most ${BINARY_LIMIT / (1024 * 1024)} MB. ` +
+        "Save an image, PDF, audio, video, zip or Office document (docx, pptx, xlsx) into the project's Files store as a new version — a screenshot for a ticket, a delivered PDF. Text goes through write_file. " +
+        `Give sourcePath for a file in your working directory (preferred: the bytes never pass through the conversation), or base64 with path only when no file exists. At most ${LIMIT_MB} MB. ` +
         "Give itemId to place it in that ticket's workstream folder. Returns fileId, versionId and a Markdown image line: put that line in a ticket body (update_item) to show the image there, or pass fileId and versionId to add_delivery_resource to make it the ticket's material or output.",
       input: z.object({
         projectId: z.string().optional(),
@@ -240,10 +254,9 @@ export function registerTools(ctx: Context, files: Files): void {
         const name = args.path ?? (source ? nodePath.basename(source) : null);
         if (!name) throw new Error("Give a path to save base64 content under");
         const mime = mimeOf(name);
-        if (!UPLOADABLE.test(mime)) throw new Error(`${name}: only images, PDF, audio, video and zip can be uploaded (this reads as ${mime}); save text with write_file`);
-        const size = source ? fs.statSync(source).size : Buffer.byteLength(args.base64!, "base64");
-        if (size > BINARY_LIMIT) throw new Error(`${name} is larger than ${BINARY_LIMIT / (1024 * 1024)} MB`);
-        const body = source ? fs.readFileSync(source) : Buffer.from(args.base64!, "base64");
+        if (!UPLOADABLE.test(mime)) throw new Error(`${name}: only images, PDF, audio, video, zip and Office documents can be uploaded (this reads as ${mime}); save text with write_file`);
+        if (!source && Buffer.byteLength(args.base64!, "base64") > BINARY_LIMIT) throw new Error(`${name} is larger than ${LIMIT_MB} MB`);
+        const body = source ? readSource(source, name) : Buffer.from(args.base64!, "base64");
         const target = args.itemId ? files.pathFor(projectId, args.itemId, name) : name;
         const saved = await files.write(projectId, target, body, args.message ? { message: args.message } : {});
         const alt = nodePath.posix.basename(saved.path).replace(/[[\]]/g, "");
