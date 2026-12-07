@@ -202,7 +202,7 @@ export const repositories = {
     rechecking: "Checking origin…",
     recheckOk: "Origin is reachable.",
     recheckStill: "Origin is still unreachable.",
-    tomradeAccountMissing: "This checkout uses Tomrade's GitHub account, which is not connected. Connect it under Storage."
+    tomradeAccountMissing: "This checkout uses Tomrade's GitHub account, which is not connected. Connect it in Settings → GitHub."
   },
   zh: {
     claudeApprovalPending: "Claude Code 还没有批准这个仓库的 tomrade 服务器，所以不会加载它。在仓库目录里运行 `{{command}}`，出现询问时批准 tomrade。",
@@ -407,6 +407,6 @@ export const repositories = {
     rechecking: "正在检查 origin…",
     recheckOk: "origin 可以访问。",
     recheckStill: "origin 仍然无法访问。",
-    tomradeAccountMissing: "此 checkout 使用 Tomrade 的 GitHub 账户，但该账户尚未连接。请在「存储」中连接。"
+    tomradeAccountMissing: "此 checkout 使用 Tomrade 的 GitHub 账户，但该账户尚未连接。请在「设置 → GitHub」中连接。"
   }
 };

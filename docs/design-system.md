@@ -316,8 +316,10 @@ a stand-in for github.com: a project's destination offers signing in first with
 the token behind it, the device code shows while GitHub waits and its page is
 opened, the account lands by itself, an App installed nowhere says so with the
 link that fixes it, the session is kept encrypted and git's copy of the token is
-private, disconnecting forgets it, a personal access token still connects, and
-the panel in Chinese — 15 checks.
+private, disconnecting forgets it, a personal access token still connects, the
+panel links to the account's page in Settings, where a sign-in over a token
+keeps the account until it lands (or is called off) and a token replaces a
+sign-in without disconnecting, and the panel in Chinese — 22 checks.
 `test:updates` (`scripts/updates-check.mjs`) points the updater at a feed served
 from the check itself: the feed is asked at launch, a newer release is announced
 by a notice and not downloaded, Later keeps it away, the About pane says the same with Download and

@@ -1222,6 +1222,16 @@ export const ja: PartialMessages = {
     waiting: "{{host}} での承認を待っています…",
     useTokenInstead: "代わりに個人用アクセストークンを使う",
     cancelSignIn: "サインインをキャンセル",
+    staysUntil: "新しいサインインが承認されるまで、{{label}} のまま接続されます。",
+    viaSignIn: "{{name}} でサインイン済み",
+    change: "変更…",
+    changeHint: "アカウントやサインイン方法を設定で切り替えます",
+    switchAccount: "別のアカウントでサインイン",
+    signInInstead: "代わりに {{name}} でサインイン",
+    replaceToken: "トークンを置き換える",
+    switchHint: "サインインにはブラウザーで開いているアカウントが使われます。別のアカウントにするには、承認する前に {{name}} のページでアカウントを切り替えてください。",
+    openAccount: "{{name}} の設定",
+    accountLede: "このコンピューターで使う 1 つのアカウントです。すべてのプロジェクトと、Tomrade で {{name}} にアクセスするすべての機能が使います。アカウントやサインイン方法はここで切り替えます。",
     chooseExisting: "既存のものを選択…",
     findByName: "名前で検索",
     findPlaceholder: "入力してください…",
@@ -1598,7 +1608,7 @@ export const ja: PartialMessages = {
     rechecking: "origin を確認中…",
     recheckOk: "origin に接続できます。",
     recheckStill: "まだ origin に接続できません。",
-    tomradeAccountMissing: "このチェックアウトは Tomrade の GitHub アカウントを使いますが、接続されていません。ストレージで接続してください。"
+    tomradeAccountMissing: "このチェックアウトは Tomrade の GitHub アカウントを使いますが、接続されていません。「設定 → GitHub」で接続してください。"
   },
   projectsScreen: {
     brand: "Tomrade",

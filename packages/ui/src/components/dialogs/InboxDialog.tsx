@@ -11,6 +11,7 @@ import { useAllItems } from "~/lib/queries";
 import { openExternal } from "~/lib/shell";
 import { useErrorToast, useToast } from "~/lib/toast";
 import { isCommitKey } from "~/lib/keys";
+import { AccountSettingsLink } from "~/components/projects/destination";
 
 const TABS: InboxListFilter[] = ["new", "activity", "unsent", "accepted", "merged", "closed", "all"];
 /** Shown only while something is in them, or they are the one open. */
@@ -190,6 +191,8 @@ function SourcesPane({ projectId, sources, onBack }: { projectId: string; source
                 ⚠ {t("inbox.sourceSendFailed", { error: s.sendError })}
               </p>
             )}
+            {/* A refusal is most often the account's: the wrong one, or one that may not write. */}
+            {s.enabled && s.id === "github" && (s.error || s.sendError) && <AccountSettingsLink className="btn btn-secondary" />}
             {s.enabled &&
               !s.unavailable &&
               !s.error &&
@@ -347,6 +350,7 @@ function EntryDetail({ projectId, entry, source, onOpenIssue }: { projectId: str
           <Icon name="i-info" size={14} />
           <span>{t("inbox.sendFailed", { source: sourceName, error: entry.sendError })}</span>
           <Spacer />
+          {entry.source === "github" && <AccountSettingsLink />}
           <button type="button" className="btn btn-ghost" disabled={busy} title={t("inbox.sendDropHint")} onClick={() => actions.dropSend.mutate(entry.id, { onError: reportError })}>
             {t("inbox.sendDrop")}
           </button>

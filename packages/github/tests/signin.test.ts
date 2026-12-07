@@ -54,8 +54,8 @@ async function fakeGitHub(opts: { accessSeconds?: number; installations?: number
         return json(200, grant());
       }
       const token = (req.headers.authorization ?? "").replace(/^Bearer /, "");
-      if (!state.access.has(token) && token !== "ghp_pat") return json(401, { message: "Bad credentials" });
-      if (req.url === "/user") return json(200, { login: "me" });
+      if (!state.access.has(token) && token !== "ghp_pat" && token !== "ghp_other") return json(401, { message: "Bad credentials" });
+      if (req.url === "/user") return json(200, { login: token === "ghp_other" ? "other" : "me" });
       if (req.url?.startsWith("/user/installations/1/repositories")) return json(200, { total_count: 1, repositories: [{ full_name: "me/chosen", name: "chosen", owner: { login: "me" }, default_branch: "main", private: true, pushed_at: null }] });
       if (req.url?.startsWith("/user/installations")) return json(200, { total_count: state.installations, installations: state.installations ? [{ id: 1 }] : [] });
       if (req.url?.startsWith("/user/repos")) return json(200, [{ full_name: "me/chosen", name: "chosen", owner: { login: "me" } }, { full_name: "me/other", name: "other", owner: { login: "me" } }]);
@@ -121,7 +121,7 @@ it("signs in with a device code, asks for repository access, and hands the sessi
   await until(async () => (await github.status()).connected);
 
   const signedIn = await github.status();
-  expect(signedIn).toMatchObject({ connected: true, label: "@me", action: { needed: true, url: `${gh.origin}/apps/tomrade/installations/new` } });
+  expect(signedIn).toMatchObject({ connected: true, label: "@me", via: "signIn", action: { needed: true, url: `${gh.origin}/apps/tomrade/installations/new` } });
   expect(await github.token()).toBe("ghu_1");
   expect(gitPassword(credentialArgs([github.credential()!]))).toBe("ghu_1");
   // Kept encrypted; only the short-lived token sits where the helper can read it.
@@ -163,7 +163,8 @@ it("falls back to the personal access token when the sign-in can no longer be re
   gh.state.refresh = "revoked elsewhere";
 
   expect(await github.token()).toBe("ghp_pat");
-  expect(await github.status()).toEqual({ connected: true, label: "@me" });
+  // The token is what is in use now, and the panel says what became of the sign-in.
+  expect(await github.status()).toEqual({ connected: true, label: "@me", via: "secret", detail: "GitHub would not renew the sign-in — sign in again" });
   // git reads the personal token from the helper's file: settings.json may hold it sealed.
   expect(JSON.parse(fs.readFileSync(path.join(userData, "github-token.json"), "utf8"))).toEqual({ token: "ghp_pat", expiresAt: null });
   expect(gitPassword(credentialArgs([github.credential()!]))).toBe("ghp_pat");
@@ -199,7 +200,7 @@ it("offers no sign-in without the App's client ID, and a token still works", asy
   expect(github.connection.prompt.signIn).toBeUndefined();
   expect(github.connection.signIn).toBeUndefined();
   ctx.settings.set({ ...ctx.settings.get(), github: { token: "ghp_pat" } });
-  expect(await github.status()).toEqual({ connected: true, label: "@me" });
+  expect(await github.status()).toEqual({ connected: true, label: "@me", via: "secret" });
   expect((await github.repositories()).map((r) => r.full_name)).toEqual(["me/chosen", "me/other"]);
 });
 
@@ -214,4 +215,42 @@ it("a renewal under way when the person signs out does not bring the session bac
   expect(await github.status()).toEqual({ connected: false });
   expect(fs.existsSync(path.join(userData, "github-session.enc"))).toBe(false);
   expect(fs.existsSync(path.join(userData, "github-token.json"))).toBe(false);
+});
+
+it("switches from the sign-in to a token without signing out first, and only for a token GitHub accepts", async () => {
+  const gh = await fakeGitHub();
+  const { github, userData } = await machine(gh);
+  await github.connection.signIn!();
+  await signedIn(userData);
+
+  await expect(github.connection.connect("ghp_wrong")).rejects.toThrow();
+  expect(await github.status()).toMatchObject({ connected: true, label: "@me", via: "signIn" });
+
+  expect(await github.connection.connect("ghp_other")).toEqual({ connected: true, label: "@other", via: "secret" });
+  expect(await github.status()).toEqual({ connected: true, label: "@other", via: "secret" });
+  expect(await github.token()).toBe("ghp_other");
+  expect(fs.existsSync(path.join(userData, "github-session.enc"))).toBe(false);
+  expect(gitPassword(credentialArgs([github.credential()!]))).toBe("ghp_other");
+});
+
+it("signs in over a connected account, which stays if the sign-in is called off", async () => {
+  const gh = await fakeGitHub();
+  gh.state.pendingPolls = 1_000;
+  const { github, ctx, userData } = await machine(gh);
+  await github.connection.connect("ghp_other");
+
+  // Until the code is entered the old account is the one in use, and cancelling changes nothing.
+  expect(await github.connection.signIn!()).toMatchObject({ connected: true, label: "@other", via: "secret", pending: { code: "WDJB-MJHT" } });
+  expect(await github.token()).toBe("ghp_other");
+  await github.connection.disconnect();
+  expect(await github.status()).toEqual({ connected: true, label: "@other", via: "secret" });
+
+  gh.state.pendingPolls = 0;
+  await github.connection.signIn!();
+  await signedIn(userData);
+  expect(await github.status()).toMatchObject({ connected: true, label: "@me", via: "signIn" });
+  // Another account's token is no fallback for this one.
+  await until(async () => !(ctx.settings.get().github as { token?: string }).token);
+  await github.connection.disconnect();
+  expect(await github.status()).toEqual({ connected: false });
 });

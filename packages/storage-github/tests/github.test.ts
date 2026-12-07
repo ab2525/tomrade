@@ -104,9 +104,9 @@ describe("the GitHub provider", () => {
     expect((settings.get().github as { token: string }).token).toBe("");
 
     stubGitHub({ "GET /user": { body: { login: "haoyuant" } } });
-    expect(await storage.connect("github", "  ghp_good  ")).toEqual({ connected: true, label: "@haoyuant" });
+    expect(await storage.connect("github", "  ghp_good  ")).toEqual({ connected: true, label: "@haoyuant", via: "secret" });
     expect((settings.get().github as { token: string }).token).toBe("ghp_good");
-    expect(await storage.connection("github")).toEqual({ connected: true, label: "@haoyuant" });
+    expect(await storage.connection("github")).toEqual({ connected: true, label: "@haoyuant", via: "secret" });
 
     await storage.disconnect("github");
     expect((settings.get().github as { token: string }).token).toBe("");

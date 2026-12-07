@@ -71,15 +71,17 @@ export interface ProviderConnection {
   connect(secret: string): Promise<ConnectionState>;
   /** Start a sign-in the person finishes elsewhere; the state carries `pending` until it lands. */
   signIn?(): Promise<ConnectionState>;
-  /** Also cancels a sign-in under way. */
+  /** While a sign-in is under way, only calls that off: an account connected before it stays. */
   disconnect(): Promise<void>;
 }
 
 export interface ConnectionState {
   connected: boolean;
   label?: string;
+  /** How the connected account got in: the browser sign-in, or the secret. */
+  via?: "signIn" | "secret";
   detail?: string;
-  /** A sign-in waiting on the person: the code to enter at `url`, until `expiresAt`. */
+  /** A sign-in waiting on the person: the code to enter at `url`, until `expiresAt`. It can come with `connected`: the account being replaced works until it lands. */
   pending?: { code: string; url: string; expiresAt: number };
   /** A step the account needs outside Tomrade, such as choosing which repositories it may use. */
   action?: { label: string; url: string; needed: boolean };

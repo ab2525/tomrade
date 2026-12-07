@@ -26,6 +26,7 @@ import { readableError, useToast } from "~/lib/toast";
 import { ConfirmBuildDialog } from "./ConfirmBuildDialog";
 import { Field, TrustTags, useCurrentProject } from "./parts";
 import { reportAction } from "~/lib/analytics";
+import { AccountSettingsLink } from "~/components/projects/destination";
 
 const STATE: Record<string, MessageKey> = {
   active: "pluginsPanel.stateRunning",
@@ -282,7 +283,7 @@ function PublishDialog({ workspace: w, onClose }: { workspace: Workspace; onClos
                 {t("plugins.becomePublisher")}
               </button>
             )}
-            {step(!!a?.githubToken, t("plugins.stepToken"), t("plugins.stepTokenHint"))}
+            {step(!!a?.githubToken, t("plugins.stepToken"), t("plugins.stepTokenHint"), <AccountSettingsLink className="btn btn-secondary" />)}
           </ul>
           {login && <p className="meta-txt">{t("plugins.publishAs", { id: `${login}/${name}`, login })}</p>}
           {publish.isPending && <p className="meta-txt">{t("plugins.publishing")}</p>}

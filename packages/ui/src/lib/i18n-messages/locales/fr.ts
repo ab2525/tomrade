@@ -1198,6 +1198,16 @@ export const fr: PartialMessages = {
     waiting: "En attente de votre validation sur {{host}}…",
     useTokenInstead: "Utiliser plutôt un jeton d’accès personnel",
     cancelSignIn: "Annuler la connexion",
+    staysUntil: "{{label}} reste connecté jusqu’à l’approbation de la nouvelle connexion.",
+    viaSignIn: "Connecté avec {{name}}",
+    change: "Modifier…",
+    changeHint: "Changer de compte, ou de mode de connexion, dans les Paramètres",
+    switchAccount: "Se connecter avec un autre compte",
+    signInInstead: "Se connecter plutôt avec {{name}}",
+    replaceToken: "Remplacer le jeton",
+    switchHint: "La connexion utilise le compte ouvert dans votre navigateur. Pour un autre, changez de compte sur la page {{name}} avant d’approuver.",
+    openAccount: "Paramètres {{name}}",
+    accountLede: "Un seul compte sur cet ordinateur, utilisé par chaque projet et par tout ce qui, dans Tomrade, communique avec {{name}}. Changez ici de compte ou de mode de connexion.",
     chooseExisting: "Choisir un élément existant…",
     findByName: "Rechercher par nom",
     findPlaceholder: "Commencez à taper…",
@@ -1574,7 +1584,7 @@ export const fr: PartialMessages = {
     rechecking: "Vérification d’origin…",
     recheckOk: "Origin est accessible.",
     recheckStill: "Origin reste inaccessible.",
-    tomradeAccountMissing: "Cette copie locale utilise le compte GitHub de Tomrade, qui n’est pas connecté. Connectez-le dans Stockage."
+    tomradeAccountMissing: "Cette copie locale utilise le compte GitHub de Tomrade, qui n’est pas connecté. Connectez-le dans Paramètres → GitHub."
   },
   projectsScreen: {
     brand: "Tomrade",

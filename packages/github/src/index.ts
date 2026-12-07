@@ -27,14 +27,14 @@ declare module "cordis" {
 
 /**
  * Where the personal access token is kept — per machine, because one account
- * serves every project. It is deliberately NOT a card of its own in Settings:
- * the connection is made where it is needed, in a project's destination or
- * Files block, and the settings dialog skips any section a provider claims.
+ * serves every project. The settings dialog draws no form from this schema:
+ * the provider that claims the section gets the account's own page there, and
+ * the same panel wherever the account is needed.
  */
 const SECTION = {
   id: "github",
   title: "GitHub",
-  description: "The GitHub account Tomrade publishes with. Connected from a project's destination settings.",
+  description: "The one GitHub account this computer uses. Connected in Settings, or wherever it is first needed.",
   schema: z.object({ token: z.string().meta({ format: "password" }) }),
   defaults: { token: "" },
   order: 20
@@ -71,8 +71,10 @@ const RENEW_CHECK_MS = 5 * 60_000;
  *
  * Two ways in: signing in to the Tomrade GitHub App (short-lived tokens,
  * renewed here, only the repositories the person chose), or a personal access
- * token, kept as the fallback for when signing in is not possible. While both
- * are there the sign-in is used; if it stops working the token takes over.
+ * token, kept as the fallback for when signing in is not possible. The way
+ * chosen last is the one used: a token connected over a sign-in replaces it,
+ * and a sign-in over a token keeps that token (when it is the same account's)
+ * to take over if the sign-in stops working.
  */
 export class GitHubAccount extends Service {
   static inject = ["settings"];
@@ -233,16 +235,22 @@ export class GitHubAccount extends Service {
     return token;
   }
 
+  /** The account in use, and with it the sign-in under way, if any: until that lands the account stays as it was. */
   async status(): Promise<ConnectionState> {
-    if (this.signingIn) {
-      const { code } = this.signingIn;
-      return { connected: false, pending: { code: code.userCode, url: code.verificationUri, expiresAt: code.expiresAt } };
-    }
+    const state = await this.settled();
+    if (!this.signingIn) return state;
+    const { code } = this.signingIn;
+    return { ...state, pending: { code: code.userCode, url: code.verificationUri, expiresAt: code.expiresAt } };
+  }
+
+  private async settled(): Promise<ConnectionState> {
+    // Read at each return: renewing or losing the sign-in on the way changes it.
+    const why = () => (this.problem ? { detail: this.problem } : {});
     const session = await this.liveSession();
     if (session) {
       try {
         const login = await this.api.whoami();
-        return { connected: true, label: `@${login}`, action: await this.access(session.accessToken) };
+        return { connected: true, label: `@${login}`, via: "signIn", action: await this.access(session.accessToken), ...why() };
       } catch (error) {
         // Revoked on GitHub: the sign-in is gone, and a token, if there is one, takes over.
         if (error instanceof GitHubError && error.status === 401) this.lose("The GitHub sign-in was revoked — sign in again");
@@ -250,9 +258,9 @@ export class GitHubAccount extends Service {
       }
     }
     // The account's own state: storage and publishing use token(), which never falls back to gh.
-    if (!this.personalToken()) return { connected: false, ...(this.problem ? { detail: this.problem } : {}) };
+    if (!this.personalToken()) return { connected: false, ...why() };
     try {
-      return { connected: true, label: `@${await this.api.whoami()}` };
+      return { connected: true, label: `@${await this.api.whoami()}`, via: "secret", ...why() };
     } catch (error) {
       return { connected: false, detail: error instanceof GitHubError ? error.message : "Could not reach GitHub" };
     }
@@ -301,6 +309,7 @@ export class GitHubAccount extends Service {
         const login = await new GitHub(() => grant.accessToken, this.config.apiUrl).whoami();
         if (this.signingIn !== attempt) return;
         this.keep({ ...grant, login });
+        void this.forgetOthersToken(login);
       })
       .catch((error) => {
         if (this.signingIn === attempt && !abort.signal.aborted) this.problem = errorMessage(error);
@@ -311,21 +320,40 @@ export class GitHubAccount extends Service {
     return this.status();
   }
 
+  /** A token kept from before is the fallback only for the same account: another account's would push as someone else. */
+  private async forgetOthersToken(login: string): Promise<void> {
+    const personal = this.personalToken();
+    if (!personal) return;
+    const owner = await new GitHub(() => personal, this.config.apiUrl).whoami().catch(() => null);
+    if (!owner || owner.toLowerCase() === login.toLowerCase() || this.personalToken() !== personal) return;
+    this.home.settings.set({ ...this.home.settings.get(), github: { token: "" } });
+  }
+
   private async connectToken(secret: string): Promise<ConnectionState> {
     const trimmed = secret.trim();
     if (!trimmed) return { connected: false, detail: "Paste a token first" };
-    // Verified before it is stored: a token that does not work is never saved.
+    // Verified before it is stored: a token that does not work is never saved, and what was connected stays.
     const login = await new GitHub(() => trimmed, this.config.apiUrl).whoami();
     this.home.settings.set({ ...this.home.settings.get(), github: { token: trimmed } });
     this.problem = null;
-    return { connected: true, label: `@${login}` };
-  }
-
-  /** Signs out, forgets the token, and calls off a sign-in under way. */
-  async disconnect(): Promise<void> {
-    this.epoch++;
+    // The token was chosen over the sign-in, so it replaces it rather than waiting behind it.
     this.signingIn?.abort.abort();
     this.signingIn = null;
+    if (this.loaded()) {
+      this.epoch++;
+      this.keep(null);
+    }
+    return { connected: true, label: `@${login}`, via: "secret" };
+  }
+
+  /** Signs out and forgets the token. While a sign-in is under way it only calls that off: the account it would have replaced stays. */
+  async disconnect(): Promise<void> {
+    if (this.signingIn) {
+      this.signingIn.abort.abort();
+      this.signingIn = null;
+      return;
+    }
+    this.epoch++;
     this.problem = null;
     this.keep(null);
     this.home.settings.set({ ...this.home.settings.get(), github: { token: "" } });

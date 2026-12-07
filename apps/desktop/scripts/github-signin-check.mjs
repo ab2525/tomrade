@@ -2,8 +2,9 @@
  * Signing in to GitHub from a project's destination, against the real shell
  * and a stand-in for github.com: the sign-in is offered first, the code is
  * shown while GitHub waits on the person, the account lands by itself, the
- * App's missing repository access is called out, and a personal access token
- * stays one click away as the fallback.
+ * App's missing repository access is called out, a personal access token
+ * stays one click away as the fallback, and the account's page in Settings
+ * switches between the two without disconnecting.
  *
  *   pnpm --filter @tomrade/desktop test:github-signin      (needs the dev server up)
  */
@@ -78,6 +79,8 @@ const run = async () => {
   for (const seeded of ctx.projects.list()) ctx.projects.remove(seeded.id);
   seedDesignProject({ dbFor: (id) => ctx.db.for(id), items: ctx.items, projects: ctx.projects, boards: ctx.boards, views: ctx.views, fields: ctx.fields, gitRepos: ctx.repos });
   await ctx.storage.ready;
+  // The checks read the English words first; the machine's own language must not decide them.
+  ctx.settings.set({ ...ctx.settings.get(), language: "en" });
 
   const win = new BrowserWindow({ width: 1400, height: 900, show: !!process.env.TOMRADE_SHOW, webPreferences: { preload: path.join(__dirname, "../preload.cjs"), contextIsolation: true } });
   win.webContents.on("console-message", (event) => {
@@ -114,7 +117,7 @@ const run = async () => {
   const openStorage = async () => {
     await press(gear);
     await sleep(900);
-    await press(`[...document.querySelectorAll('.dlg-nav .side-row')].find(r => /^(Storage|存储)$/.test(r.textContent.trim()))`);
+    await press(`[...document.querySelectorAll('.dlg-nav .side-row')].find(r => /^(Data & sync|数据与同步)$/.test(r.textContent.trim()))`);
     await sleep(700);
   };
 
@@ -152,6 +155,34 @@ const run = async () => {
   await press(`[...document.querySelectorAll('.dlg-body .btn-secondary')].find(b => b.textContent === 'Connect')`);
   check("and connects on its own", await until(`(document.querySelector('.dlg-body')?.textContent ?? '').includes('Connected as @octo')`), await text());
   await shot("43-github-token");
+
+  // The account's own page in Settings: the panel links to it, and there the way in changes without disconnecting first.
+  const via = `document.querySelector('.sheet-settings [data-testid="connection-via"]')?.dataset.via`;
+  await press(`document.querySelector('[data-testid="connection-change"]')`);
+  check("the panel links to the account's page in Settings", (await until(`!!(${via})`)) && (await $(`document.querySelector('.sheet-settings .side-row[aria-current="true"]')?.textContent.trim()`)) === "GitHub");
+  check("which says how the account is connected", (await $(via)) === "secret" && (await $(`document.querySelector('.sheet-settings .dlg-body')?.textContent ?? ''`)).includes("Connected as @octo"));
+  await shot("45-github-settings-page");
+
+  github.state.approved = false;
+  await press(`document.querySelector('.sheet-settings [data-testid="connection-switch-sign-in"]')`);
+  check("signing in over a token keeps that account until the sign-in lands", await until(`!!document.querySelector('.sheet-settings [data-testid="connection-stays"]')`));
+  await shot("46-github-switching");
+  await press(`document.querySelector('.sheet-settings [data-testid="connection-cancel"]')`);
+  check("and calling it off leaves the token connected", (await until(`${via} === 'secret'`)) && fs.existsSync(path.join(userData, "github-token.json")) && !fs.existsSync(path.join(userData, "github-session.enc")));
+
+  github.state.approved = true;
+  await press(`document.querySelector('.sheet-settings [data-testid="connection-switch-sign-in"]')`);
+  check("approved, the sign-in becomes the way in", (await until(`${via} === 'signIn'`, 10_000)) && fs.existsSync(path.join(userData, "github-session.enc")));
+  await shot("47-github-settings-signed-in");
+
+  await press(`document.querySelector('.sheet-settings [data-testid="connection-switch-secret"]')`);
+  await sleep(400);
+  await $(`(() => { const i = document.querySelector('.sheet-settings #stgSecret'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, 'ghp_e2e'); i.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+  await press(`[...document.querySelectorAll('.sheet-settings .dlg-body .btn-secondary')].find(b => b.textContent === 'Connect')`);
+  check("and a token replaces the sign-in without disconnecting", (await until(`${via} === 'secret'`)) && !fs.existsSync(path.join(userData, "github-session.enc")));
+  await press(`[...document.querySelectorAll('.sheet-settings .btn-secondary')].find(b => b.textContent.trim() === 'Done')`);
+  await sleep(700);
+  check("back on the destination, the same account shows", !(await $(`!!document.querySelector('.sheet-settings')`)) && (await text()).includes("Connected as @octo"), await text());
 
   // The same panel in Chinese.
   await press(`[...document.querySelectorAll('.dlg-body .btn-ghost')].find(b => b.textContent === 'Disconnect')`);

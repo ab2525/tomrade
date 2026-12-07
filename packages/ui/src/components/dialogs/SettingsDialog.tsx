@@ -10,6 +10,7 @@ import { UsagePane } from "./UsagePane";
 import { BackgroundPane } from "./BackgroundPane";
 import { HubPane } from "./HubPane";
 import { AccountPanel } from "./AccountPanel";
+import { ConnectionPanel } from "~/components/projects/destination";
 import { McpServersPane } from "./McpServersPane";
 import { ImPane } from "./ImPane";
 import { PluginsPanel } from "./PluginsPanel";
@@ -81,10 +82,10 @@ export function SettingsDialog({
     if (open) reportAction("settings", "open", pane || "appearance");
   }, [open, pane]);
   useSettingsSheet(open, go);
-  // A destination's account is asked for where it is used — in a project's own
-  // settings — so the section behind it is storage, not a screen. Whoever claims
-  // one draws it; this dialog does not draw it twice.
+  // The section behind a destination's account is storage for its secret, not a form to draw from a schema.
   const claimed = new Set((providers.data ?? []).map((p) => p.settingsSection).filter(Boolean) as string[]);
+  // The account itself has a page: the one place to change it, which the panels asking for it elsewhere link to.
+  const accounts = (providers.data ?? []).filter((p, i, all) => p.connection && p.settingsSection && all.findIndex((o) => o.connection && o.settingsSection === p.settingsSection) === i);
   // A web search provider's own section is drawn on the Web search pane, not as a pane of its own.
   const searchSections = (sections.data ?? []).filter((s) => searchProviders.data?.some((p) => p.settings === s.id));
   const inWebSearch = new Set(searchSections.map((s) => s.id));
@@ -212,6 +213,24 @@ export function SettingsDialog({
       group: "app",
       render: () => <HubPane />
     },
+    ...accounts.map((provider): Pane => {
+      const id = provider.settingsSection!;
+      const name = sections.data?.find((s) => s.id === id)?.title ?? provider.title;
+      return {
+        id,
+        label: name,
+        icon: "i-branch",
+        group: "app",
+        render: () => (
+          <>
+            <SectionHead title={name} aside={<ScopeTag scope={scopeOf(id)} />}>
+              {t("destination.accountLede", { name })}
+            </SectionHead>
+            <ConnectionPanel provider={provider} manage />
+          </>
+        )
+      };
+    }),
     // What Tomrade's worktrees take of this computer's disk sits beside where they are kept; drawn while code link runs.
     ...(sections.data ?? []).filter((s) => s.id === "worktrees").map((section): Pane => ({ id: section.id, label: section.title, icon: "i-folder", group: "app", render: () => pluginPane(section) })),
     { id: "devices", label: t("devices.label"), icon: "i-monitor", group: "app", render: () => <DevicesPane onLeave={() => onOpenChange(false)} /> },

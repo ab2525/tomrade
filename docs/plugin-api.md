@@ -1862,7 +1862,11 @@ panel shows that first and keeps the secret as the fallback. `status()` then
 reports `pending: { code, url, expiresAt }` while the person finishes in the
 browser — the panel shows the code and polls — and may carry
 `action: { label, url, needed }` for a step outside Tomrade, such as choosing
-which repositories an App may use; `disconnect()` also calls off a sign-in.
+which repositories an App may use. `via` says how a connected account got in
+(`signIn` or `secret`), and `pending` can come with `connected`: an account
+being replaced works until the new sign-in lands, and `disconnect()` during one
+only calls it off. A provider with a `settingsSection` and a connection gets
+the account's page in Settings; the panel elsewhere links to it.
 `browse()` and `draft(name)` remove typing. `@tomradex/storage-git`
 registers `git` (any URL); `@tomradex/storage-github` adds discovery and
 creation on top, with the account and helper of `ctx.github`
@@ -1871,8 +1875,10 @@ per-checkout helper code links opt into). Its connection signs in to the
 Tomrade GitHub App by the device flow when the row's `clientId` is set — no
 client secret ships, and the short-lived token is renewed in the main process,
 its renewal token kept encrypted with the OS keychain (`safeStorage`) — and
-keeps the personal access token as the fallback: while both exist the sign-in
-is used, and if it can no longer be renewed or is revoked the token takes over.
+keeps the personal access token as the fallback. The way chosen last is the
+one used: a token connected over a sign-in replaces it; a sign-in over a token
+keeps that token while it is the same account's, and if the sign-in can no
+longer be renewed or is revoked the token takes over.
 Git outside the app reads the current token through the helper, from a `0600`
 file beside the settings that holds only the short-lived one.
 

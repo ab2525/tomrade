@@ -1198,6 +1198,16 @@ export const es: PartialMessages = {
     waiting: "Esperando a que lo apruebes en {{host}}…",
     useTokenInstead: "Usar un token de acceso personal en su lugar",
     cancelSignIn: "Cancelar inicio de sesión",
+    staysUntil: "{{label}} sigue conectada hasta que se apruebe el nuevo inicio de sesión.",
+    viaSignIn: "Sesión iniciada con {{name}}",
+    change: "Cambiar…",
+    changeHint: "Cambia la cuenta, o cómo inicia sesión, en Ajustes",
+    switchAccount: "Iniciar sesión con otra cuenta",
+    signInInstead: "Iniciar sesión con {{name}} en su lugar",
+    replaceToken: "Reemplazar el token",
+    switchHint: "El inicio de sesión usa la cuenta abierta en tu navegador. Para usar otra, cambia de cuenta en la página de {{name}} antes de aprobar.",
+    openAccount: "Ajustes de {{name}}",
+    accountLede: "Una cuenta en este equipo, que usan todos los proyectos y todo lo que en Tomrade habla con {{name}}. Aquí se cambia la cuenta o cómo inicia sesión.",
     chooseExisting: "Elegir uno existente…",
     findByName: "Buscar por nombre",
     findPlaceholder: "Empieza a escribir…",
@@ -1574,7 +1584,7 @@ export const es: PartialMessages = {
     rechecking: "Comprobando origin…",
     recheckOk: "Origin es accesible.",
     recheckStill: "Origin sigue sin ser accesible.",
-    tomradeAccountMissing: "Este checkout usa la cuenta de GitHub de Tomrade, que no está conectada. Conéctala en Almacenamiento."
+    tomradeAccountMissing: "Este checkout usa la cuenta de GitHub de Tomrade, que no está conectada. Conéctala en Ajustes → GitHub."
   },
   projectsScreen: {
     brand: "Tomrade",

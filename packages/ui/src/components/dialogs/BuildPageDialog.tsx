@@ -8,6 +8,7 @@ import { useI18n } from "~/lib/i18n";
 import { openExternal } from "~/lib/shell";
 import { errorSpec, useToast } from "~/lib/toast";
 import { reportAction, useReportOpen } from "~/lib/analytics";
+import { AccountSettingsLink } from "~/components/projects/destination";
 
 function Group({ title, rows, picks, onToggle }: { title: string; rows: Candidate[]; picks: ReadonlySet<string>; onToggle: (id: string) => void }) {
   const { t } = useI18n();
@@ -63,7 +64,12 @@ function Choose({ state, initial, busy, onPreview }: { state: BuildPageState; in
             </select>
           </label>
         )}
-        {!state.connected && <p className="meta-txt">{t("buildPage.notConnected")}</p>}
+        {!state.connected && (
+          <div className="row" style={{ gap: "var(--space-3)", justifyContent: "space-between" }}>
+            <p className="meta-txt">{t("buildPage.notConnected")}</p>
+            <AccountSettingsLink className="btn btn-secondary" />
+          </div>
+        )}
         <label className="field">
           {t("buildPage.pageTitle")}
           <input className="input" data-testid="build-page-title" value={title} onChange={(e) => setTitle(e.target.value)} />

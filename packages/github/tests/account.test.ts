@@ -48,7 +48,7 @@ it("keeps only a token GitHub accepts, and hands it to git through the helper wh
   expect(await github.token()).toBe("");
 
   fetch.mockImplementation(async () => answer(200, { login: "me" }));
-  expect(await github.connection.connect(" ghp_accepted ")).toEqual({ connected: true, label: "@me" });
+  expect(await github.connection.connect(" ghp_accepted ")).toEqual({ connected: true, label: "@me", via: "secret" });
   expect(await github.token()).toBe("ghp_accepted");
   expect(await github.account()).toBe("@me");
 

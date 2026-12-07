@@ -1198,6 +1198,16 @@ export const de: PartialMessages = {
     waiting: "Warte, bis du es auf {{host}} freigibst…",
     useTokenInstead: "Stattdessen ein persönliches Zugriffstoken verwenden",
     cancelSignIn: "Anmeldung abbrechen",
+    staysUntil: "{{label}} bleibt verbunden, bis die neue Anmeldung bestätigt ist.",
+    viaSignIn: "Mit {{name}} angemeldet",
+    change: "Ändern…",
+    changeHint: "Konto oder Anmeldeart in den Einstellungen wechseln",
+    switchAccount: "Mit einem anderen Konto anmelden",
+    signInInstead: "Stattdessen mit {{name}} anmelden",
+    replaceToken: "Token ersetzen",
+    switchHint: "Die Anmeldung verwendet das Konto, das in deinem Browser geöffnet ist. Für ein anderes wechsle auf der {{name}}-Seite das Konto, bevor du bestätigst.",
+    openAccount: "{{name}}-Einstellungen",
+    accountLede: "Ein Konto auf diesem Computer, das jedes Projekt und alles in Tomrade nutzt, was mit {{name}} spricht. Hier wechselst du das Konto oder die Anmeldeart.",
     chooseExisting: "Ein vorhandenes auswählen…",
     findByName: "Nach Name suchen",
     findPlaceholder: "Tippe los…",
@@ -1574,7 +1584,7 @@ export const de: PartialMessages = {
     rechecking: "Prüfe origin…",
     recheckOk: "Origin ist erreichbar.",
     recheckStill: "Origin ist weiterhin nicht erreichbar.",
-    tomradeAccountMissing: "Dieser Checkout verwendet Tomrades GitHub-Konto, das nicht verbunden ist. Verbinde es unter Speicher."
+    tomradeAccountMissing: "Dieser Checkout verwendet Tomrades GitHub-Konto, das nicht verbunden ist. Verbinde es unter Einstellungen → GitHub."
   },
   projectsScreen: {
     brand: "Tomrade",

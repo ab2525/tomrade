@@ -27,7 +27,7 @@ import { openExternal, pickDirectory, reveal } from "~/lib/shell";
 import { useToast } from "~/lib/toast";
 import { AgentConnection } from "./AgentConnection";
 import { RepoWorktrees } from "./RepoWorktrees";
-import { ConnectionPanel, message } from "./destination";
+import { AccountSettingsLink, ConnectionPanel, message } from "./destination";
 import { InlineEdit } from "~/components/ui/InlineEdit";
 import { isCommitKey } from "~/lib/keys";
 
@@ -322,6 +322,7 @@ function RepoRow({ repo, projectId, boards, checkout, remoteState }: { repo: Rep
               : t("repositories.noCredential", { host: identity.data.host })}
         </p>
       )}
+      {checkout?.checkout && identity.data?.host && !identity.data.login && identity.data.tomrade && <AccountSettingsLink className="btn btn-secondary" />}
       {checkout?.checkout && remoteState?.remote === "unreachable" && (
         <div className="stack-2 repo-remote-fix" data-testid="repo-remote-fix">
           <p className="meta-txt dense">{t(CAUSE_KEY[remoteState.remoteCause ?? "unknown"])}</p>

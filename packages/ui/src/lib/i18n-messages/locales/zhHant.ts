@@ -1231,6 +1231,16 @@ export const zhHant: PartialMessages = {
     waiting: "等待你在 {{host}} 上確認…",
     useTokenInstead: "改用個人存取權杖",
     cancelSignIn: "取消登入",
+    staysUntil: "新的登入確認之前，仍使用 {{label}}。",
+    viaSignIn: "透過 {{name}} 登入",
+    change: "變更…",
+    changeHint: "到設定裡切換帳號或登入方式",
+    switchAccount: "換一個帳號登入",
+    signInInstead: "改用 {{name}} 登入",
+    replaceToken: "更換權杖",
+    switchHint: "登入用的是瀏覽器裡目前的帳號。要換帳號，請在確認之前先在 {{name}} 頁面上切換。",
+    openAccount: "{{name}} 設定",
+    accountLede: "這台電腦上的一個帳號，所有專案以及 Tomrade 裡所有存取 {{name}} 的功能都用它。在這裡切換帳號或登入方式。",
     chooseExisting: "選擇已有的…",
     findByName: "按名稱查詢",
     findPlaceholder: "開始輸入…",
@@ -1650,7 +1660,7 @@ export const zhHant: PartialMessages = {
     rechecking: "正在檢查 origin…",
     recheckOk: "origin 可以存取。",
     recheckStill: "origin 仍然無法存取。",
-    tomradeAccountMissing: "此 checkout 使用 Tomrade 的 GitHub 帳戶，但該帳戶尚未連線。請在「儲存」中連線。"
+    tomradeAccountMissing: "此 checkout 使用 Tomrade 的 GitHub 帳戶，但該帳戶尚未連線。請在「設定 → GitHub」中連線。"
   },
   projectsScreen: {
     brand: "Tomrade",

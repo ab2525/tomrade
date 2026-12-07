@@ -1206,6 +1206,16 @@ export const ru: PartialMessages = {
     waiting: "Ожидаем вашего подтверждения на {{host}}…",
     useTokenInstead: "Использовать персональный токен доступа",
     cancelSignIn: "Отменить вход",
+    staysUntil: "{{label}} остаётся подключённым, пока новый вход не подтверждён.",
+    viaSignIn: "Вход через {{name}}",
+    change: "Изменить…",
+    changeHint: "Сменить аккаунт или способ входа в настройках",
+    switchAccount: "Войти под другим аккаунтом",
+    signInInstead: "Войти через {{name}}",
+    replaceToken: "Заменить токен",
+    switchHint: "Для входа используется аккаунт, открытый в браузере. Чтобы войти под другим, смените аккаунт на странице {{name}} до подтверждения.",
+    openAccount: "Настройки {{name}}",
+    accountLede: "Один аккаунт на этом компьютере: им пользуются все проекты и всё в Tomrade, что обращается к {{name}}. Здесь меняется аккаунт или способ входа.",
     chooseExisting: "Выбрать существующий…",
     findByName: "Найти по названию",
     findPlaceholder: "Начните вводить…",
@@ -1611,7 +1621,7 @@ export const ru: PartialMessages = {
     rechecking: "Проверка origin…",
     recheckOk: "Origin доступен.",
     recheckStill: "Origin по-прежнему недоступен.",
-    tomradeAccountMissing: "Эта рабочая копия использует аккаунт GitHub из Tomrade, но он не подключён. Подключите его в разделе «Хранилище»."
+    tomradeAccountMissing: "Эта рабочая копия использует аккаунт GitHub из Tomrade, но он не подключён. Подключите его в разделе «Настройки → GitHub»."
   },
   projectsScreen: {
     brand: "Tomrade",
