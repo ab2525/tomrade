@@ -85,10 +85,21 @@ it("lands a pick in the selected cell, or where it already shows, and says what 
   expect(landing(show(three(), "c2", null), "s9", { selected: "c2" })).toMatchObject({ cell: "c2", replaced: null });
 });
 
-it("opens a ⌘-click beside the selected cell, and never lands on a locked cell or one that needs you", () => {
-  const beside = landing(three(), "s9", { selected: "c1", beside: true, newId: "n1" });
+it("opens a ⌘-click in a new cell split from the largest, and never lands on a locked cell or one that needs you", () => {
+  // The small c3 is selected: the room comes from c1, twice its size.
+  const beside = landing(three(), "s9", { selected: "c3", beside: true, newId: "n1" });
   expect(beside).toMatchObject({ cell: "n1", replaced: null });
   expect(shownIn(beside.layout)).toEqual([["c1", "s1", false], ["n1", "s9", false], ["c2", "s2", false], ["c3", "s3", false]]);
+  // As large as any: the selected cell is the one split.
+  const halves = show(split(one, "c1", "row", "c2").layout, "c2", "s2");
+  expect(leaves(landing(halves, "s9", { selected: "c2", beside: true, newId: "n1" }).layout).map((l) => l.id)).toEqual(["c1", "c2", "n1"]);
+  // ⌘-clicks in a row, each new cell selected in turn, grow a grid: never one cell cut ever thinner.
+  let grid: Layout = one;
+  let selected = "c1";
+  for (const id of ["a", "b", "c"]) ({ layout: grid, cell: selected } = landing(grid, `s-${id}`, { selected, beside: true, newId: id, aspect: 16 / 10 }));
+  expect(neighbour(grid, "c1", "right")).toBe("a");
+  expect(neighbour(grid, "a", "down")).toBe("b");
+  expect(neighbour(grid, "c1", "down")).toBe("c");
   const locked = lock(three(), "c2", true);
   // The selected cell locked: the least recently selected of the others, a never-selected one first.
   expect(landing(locked, "s9", { selected: "c2", recent: ["c1", "c3", "c2"] })).toMatchObject({ cell: "c1", replaced: "s1" });

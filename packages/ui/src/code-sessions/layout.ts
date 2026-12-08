@@ -63,11 +63,14 @@ const EDGE = 1e-6;
 
 /**
  * Room for one more cell, made where the window can best spare it: the largest cell split across its longer side.
- * `aspect` is the cells' area width over height; ties keep reading order.
+ * `aspect` is the cells' area width over height; ties go to `prefer`, else keep reading order.
  */
-export function makeRoom(layout: Layout, aspect = 1, id = nextId()): { layout: Layout; created: string } {
+export function makeRoom(layout: Layout, aspect = 1, id = nextId(), prefer: string | null = null): { layout: Layout; created: string } {
   let best: { id: string; box: Box } | null = null;
-  for (const [cell, box] of boxes(layout)) if (!best || box.w * box.h > best.box.w * best.box.h + EDGE) best = { id: cell, box };
+  for (const [cell, box] of boxes(layout)) {
+    const more = best ? box.w * box.h - best.box.w * best.box.h : 1;
+    if (more > EDGE || (cell === prefer && more > -EDGE)) best = { id: cell, box };
+  }
   return split(layout, best!.id, best!.box.w * aspect >= best!.box.h ? "row" : "column", id);
 }
 
@@ -146,10 +149,10 @@ export function place(layout: Layout, id: string, key: Key = byId): Layout {
 
 /**
  * Where a pick from the list lands. What a cell already shows, under any id for the same pane (`key`): that cell, with
- * or without ⌘. With `beside` (⌘-click): a new cell beside the selected one. Else the selected cell, unless it is locked or
- * shows a session that needs the person; then the first empty cell, else the cell selected least recently (`recent`
- * lists cells, the last selected last) that is neither, else a new cell split from the largest (`makeRoom`). `replaced`
- * is what the cell showed before.
+ * or without ⌘. With `beside` (⌘-click): a new cell split from the largest (`makeRoom`), the selected one when it is as
+ * large, so picks in a row share the window out. Else the selected cell, unless it is locked or shows a session that
+ * needs the person; then the first empty cell, else the cell selected least recently (`recent` lists cells, the last
+ * selected last) that is neither, else a new cell made the same way. `replaced` is what the cell showed before.
  */
 export function landing(
   layout: Layout,
@@ -163,7 +166,8 @@ export function landing(
   const selected = cells.find((l) => l.id === opts.selected) ?? cells[0]!;
   const into = (cell: Leaf) => ({ layout: show(layout, cell.id, id, key), cell: cell.id, replaced: cell.sessionId });
   const intoNew = (next: { layout: Layout; created: string }) => ({ layout: show(next.layout, next.created, id, key), cell: next.created, replaced: null });
-  if (opts.beside) return intoNew(split(layout, selected.id, "row", opts.newId));
+  const room = () => intoNew(makeRoom(layout, opts.aspect, opts.newId, selected.id));
+  if (opts.beside) return room();
   const free = (cell: Leaf) => !cell.locked && !(cell.sessionId && opts.needsYou?.(cell.sessionId));
   if (free(selected)) return into(selected);
   const empty = cells.find((l) => !l.sessionId && !l.locked);
@@ -171,7 +175,7 @@ export function landing(
   const recent = opts.recent ?? [];
   // Never selected counts as least recent; ties keep reading order.
   const other = cells.filter((l) => l.id !== selected.id && free(l)).sort((a, b) => recent.lastIndexOf(a.id) - recent.lastIndexOf(b.id))[0];
-  return other ? into(other) : intoNew(makeRoom(layout, opts.aspect, opts.newId));
+  return other ? into(other) : room();
 }
 
 /**

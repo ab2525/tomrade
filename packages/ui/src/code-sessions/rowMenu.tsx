@@ -28,7 +28,7 @@ export function rowActions(r: HereRow): RowAction[][] {
   const itemId = r.kind === "thread" ? r.thread.itemId : (s?.itemId ?? null);
   const key = r.kind === "thread" ? r.thread.key : (s?.key ?? null);
   const folder = r.kind === "terminal" ? r.terminal.cwd : (s?.cwd ?? s?.worktree ?? null);
-  // a conversation opens in the app window; a session with a pane here can go beside the selected one
+  // a conversation opens in the app window; a session with a pane here can go in a new cell
   const beside = r.kind === "terminal" || (r.kind === "session" && !!r.session.pane);
   const groups: RowAction[][] = [
     ["open", ...(beside ? ["openBeside" as const] : []), ...(s?.where === "outside" && s.switchable && s.endedAt === null ? ["switchTo" as const] : [])],

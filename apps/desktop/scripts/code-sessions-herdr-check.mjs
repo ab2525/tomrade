@@ -430,7 +430,7 @@ app.whenReady().then(async () => {
     check("再次撤销也回到原样", await undoPick(sixShown), JSON.stringify(await cellNames()));
     ctx.codeLink.store.patchSession(project.id, sessions[5].id, { state: "running", blocked: null });
     ctx.emit("codeLink/changed", project.id);
-    // ⌘-click (Ctrl-click elsewhere) opens it in a new pane beside the selected one; the six stay as they were.
+    // ⌘-click (Ctrl-click elsewhere) opens it in a new pane split from the largest; the six stay as they were.
     await js(`${seventhRow}.dispatchEvent(new MouseEvent('click', { bubbles: true, metaKey: ${process.platform === "darwin"}, ctrlKey: ${process.platform !== "darwin"} })); true`);
     const besideShown = await wait(async () => (await js(`document.querySelectorAll('.cs-cell').length`)) === 7 && (await cellShows(seventhItem.key)), 3000);
     const besideOthers = (await cellNames()).filter((n) => !n.startsWith(`${seventhItem.key} `));
