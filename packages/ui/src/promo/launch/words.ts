@@ -5,7 +5,7 @@ export const LAUNCH = {
   en: {
     hook: ["Your agents write fast.", "*Who's running the work?*"],
     name: "Tomrade",
-    define: "The local workbench for AI coding agents.",
+    define: "For people who get work done with AI agents, code or not.",
     defineMore: "A board your agents keep up themselves, and a terminal that shows every one of them.",
     features: [
       { key: "say", verb: "Say", title: "One sentence, split into tickets", line: "Each sized for one pull request" },
@@ -13,7 +13,7 @@ export const LAUNCH = {
       { key: "watch", verb: "Watch", title: "One terminal for every agent", line: "See at once who needs you" },
       { key: "ask", verb: "Ask", title: "They ask only when it's your call", line: "One click, and it carries on" },
       { key: "undo", verb: "Undo", title: "Every write carries a name", line: "A whole run, one click back" },
-      { key: "night", verb: "Merge", title: "Auto run, overnight", line: "Down the dependency graph, once checks pass" }
+      { key: "night", verb: "Merge", title: "Name a goal, it runs overnight", line: "Down the dependency graph, once checks pass" }
     ],
     facts: ["Local-first", "No account", "Free and open source", "macOS · Windows · Linux"],
     get: "Download free",
@@ -22,7 +22,7 @@ export const LAUNCH = {
   zh: {
     hook: ["你的 Agent 很能写。", "*谁来管住这些活？*"],
     name: "Tomrade",
-    define: "给 AI 编程 Agent 的本地工作台。",
+    define: "给用 AI Agent 写代码、管日常事务的人。",
     defineMore: "一块 Agent 自己会更新的看板，加一个看得见每个 Agent 的终端。",
     features: [
       { key: "say", verb: "说", title: "一句话，拆成工单", line: "每张刚好一个 PR" },
@@ -30,7 +30,7 @@ export const LAUNCH = {
       { key: "watch", verb: "看", title: "一个终端，看住每个 Agent", line: "谁在等你，一眼看清" },
       { key: "ask", verb: "问", title: "只在要你拍板时才来问", line: "点一下，它接着跑" },
       { key: "undo", verb: "撤", title: "每次修改都署名", line: "整次运行，一键撤回" },
-      { key: "night", verb: "合", title: "自动运行，一夜做完", line: "顺着依赖图，检查通过才合并" }
+      { key: "night", verb: "合", title: "说个目标，一夜做完", line: "顺着依赖图，检查通过才合并" }
     ],
     facts: ["本地优先", "不用注册", "免费开源", "macOS · Windows · Linux"],
     get: "免费下载",

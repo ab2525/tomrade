@@ -467,8 +467,6 @@ html, body { height: 100%; margin: 0; overflow: hidden; background: var(--film-b
 .vg-stamp { position: absolute; width: 150px; height: 150px; display: grid; place-items: center; border-radius: 50%; border: 8px solid var(--success); color: var(--success); font-size: 96px; transform-origin: 50% 50%; }
 .vg-pointer { position: absolute; z-index: 9; width: 30px; height: 40px; background: var(--film-pointer-edge); clip-path: polygon(0 0, 0 78%, 24% 60%, 42% 100%, 60% 92%, 42% 54%, 76% 54%); filter: drop-shadow(0 2px 3px rgb(0 0 0 / 0.5)); }
 .vg-edges { position: absolute; inset: 0; }
-.vg-edges path { fill: none; stroke: var(--accent-light); stroke-width: 2.5; }
-.vg-edges path.is-done { stroke: var(--border); stroke-dasharray: 6 5; }
 .vg-clock { position: absolute; right: 26px; bottom: 22px; display: flex; align-items: center; gap: 10px; font-family: var(--font-display); font-size: 58px; font-weight: 700; color: var(--fg); }
 .vg-clock svg { color: var(--sun-gold); }
 .vg-count { position: absolute; left: 26px; bottom: 30px; font-size: 34px; font-weight: 700; color: var(--success); }
@@ -479,8 +477,9 @@ html, body { height: 100%; margin: 0; overflow: hidden; background: var(--film-b
 .keynote-define { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; text-align: center; }
 .keynote-sun { position: static; width: 170px; height: 170px; margin-bottom: 18px; }
 .keynote-define > b { font-size: 150px; font-weight: 800; letter-spacing: 0.04em; line-height: 1; background: linear-gradient(100deg, var(--sun-btn-from), var(--sun-btn-to)); -webkit-background-clip: text; background-clip: text; color: transparent; }
-.keynote-define > strong { font-size: 76px; font-weight: 700; }
-.keynote-define > span { max-width: 1300px; font-size: 40px; color: var(--muted); }
+.keynote-define > strong { font-size: 76px; font-weight: 700; text-wrap: balance; }
+.keynote:lang(en) .keynote-define > strong { font-size: 64px; }
+.keynote-define > span { max-width: 1300px; font-size: 40px; color: var(--muted); text-wrap: balance; }
 .keynote-words { position: absolute; left: 100px; right: 100px; top: 44px; display: flex; align-items: center; gap: 34px; }
 .keynote-words > b { flex: none; font-size: 170px; font-weight: 800; line-height: 1.1; background: linear-gradient(100deg, var(--sun-btn-from), var(--sun-btn-to)); -webkit-background-clip: text; background-clip: text; color: transparent; }
 .keynote:lang(en) .keynote-words > b { font-size: 132px; letter-spacing: -0.04em; }
@@ -495,6 +494,20 @@ html, body { height: 100%; margin: 0; overflow: hidden; background: var(--film-b
 .keynote-all figure > div { width: 560px; height: 344px; overflow: hidden; border-radius: 22px; border: 1px solid rgb(255 255 255 / 0.14); background: color-mix(in srgb, var(--bg) 82%, transparent); }
 .keynote-all figcaption { display: flex; align-items: baseline; gap: 14px; margin-top: 12px; font-size: 30px; color: var(--fg-2); }
 .keynote-all figcaption > b { font-size: 44px; color: var(--accent); }
+/* The tall cut: the words over the piece, the six in two columns. */
+.keynote.is-tall .keynote-define { padding: 0 70px; }
+.keynote.is-tall:lang(zh) :is(.keynote-define, .keynote-words) { word-break: keep-all; }
+.keynote.is-tall .keynote-define > strong { font-size: 58px; line-height: 1.25; }
+.keynote.is-tall .keynote-define > span { max-width: 900px; font-size: 36px; line-height: 1.4; }
+.keynote.is-tall .keynote-words { left: 70px; right: 70px; top: 400px; flex-direction: column; gap: 14px; text-align: center; }
+.keynote.is-tall .keynote-words strong { font-size: 66px; white-space: normal; text-wrap: balance; }
+.keynote.is-tall:lang(en) .keynote-words strong { font-size: 56px; }
+.keynote.is-tall .keynote-words > span { order: -1; align-self: center; margin-top: 0; }
+.keynote.is-tall .keynote-card { left: 100px; top: 1070px; }
+.keynote.is-tall .keynote-all { inset: 220px 50px 260px; grid-template-columns: repeat(2, 1fr); align-content: center; gap: 30px 40px; }
+.keynote.is-tall .keynote-all figure > div { width: 470px; height: 289px; }
+.keynote.is-tall .keynote-all figcaption { font-size: 27px; }
+.keynote.is-tall .keynote-all figcaption > b { font-size: 40px; }
 
 /* ─── launch · flyover: one sheet, one take ───────────────────────────── */
 .fly { position: absolute; inset: 0; overflow: hidden; background: #0a0d1c; color: var(--fg); font-family: var(--font-display); }

@@ -139,20 +139,62 @@ function Undo({ u, lang }: { u: number; lang: Lang }) {
   );
 }
 
-/** Merge: five tickets and what each waits on; through the night they are merged in order. */
+/**
+ * Night's graph, in the scene's own pixels: where each ticket's card starts and the middle of its row, what waits on
+ * what, and the beats each is started at, has its pull request up at and is merged at. None starts before what it
+ * waits on is merged, and two run at once.
+ */
+const NIGHT = {
+  k: 0.84,
+  w: 292,
+  spot: [[12, 216], [317, 112], [317, 320], [622, 66], [622, 366]] as [number, number][],
+  deps: [[0, 1], [0, 2], [1, 3], [2, 4]] as [number, number][],
+  run: [[0.7, 1.5, 2.2], [2.2, 3.1, 3.8], [2.4, 3.5, 4.3], [3.8, 4.7, 5.4], [4.3, 5.3, 6]] as [number, number, number][]
+};
+/** The blocker's status colours its arrow, and a settled one is dashed (workspace/graphLook.ts). */
+const EDGE: Record<Status, string> = { todo: "var(--meta)", doing: "var(--accent-light)", verifying: "var(--accent-light)", done: "var(--border)" };
+const nightStatus = (n: number, u: number): Status => (["todo", "doing", "verifying", "done"] as const)[NIGHT.run[n].filter((at) => u >= at).length];
+const bezier = (u: number, a: number, b: number, c: number, d: number): number => (1 - u) ** 3 * a + 3 * (1 - u) ** 2 * u * b + 3 * (1 - u) * u ** 2 * c + u ** 3 * d;
+
+/** Night: the dependency graph as the app draws it, worked through from left to right while the clock runs to morning. */
 function Night({ u, lang }: { u: number; lang: Lang }) {
-  const spot: [number, number][] = [[6, 150], [298, 50], [298, 250], [590, 50], [590, 250]];
-  const done = (n: number) => u >= 2 + n;
+  const { k, w, spot, deps, run } = NIGHT;
   const hours = (23 + clamp(span(u, 1, 7)) * 8) % 24;
-  const merged = [0, 1, 2, 3, 4].filter(done).length;
+  const merged = run.filter(([, , at]) => u >= at).length;
   return (
     <>
       <svg className="vg-edges" width={VG.w} height={VG.h} aria-hidden="true">
-        {[[0, 1], [0, 2], [1, 3], [2, 4]].map(([a, b]) => <path key={`${a}${b}`} d={`M${spot[a][0] + 288},${spot[a][1] + 50} C${spot[a][0] + 300},${spot[a][1] + 50} ${spot[b][0] - 30},${spot[b][1] + 50} ${spot[b][0] - 2},${spot[b][1] + 50}`} className={done(a) ? "is-done" : undefined} />)}
+        {deps.map(([a, b]) => {
+          const p = { x: spot[a][0] + w * k + 5, y: spot[a][1] };
+          const q = { x: spot[b][0] - 5, y: spot[b][1] };
+          const mid = (p.x + q.x) / 2;
+          const at = (v: number) => ({ cx: bezier(v, p.x, mid, mid, q.x), cy: bezier(v, p.y, p.y, q.y, q.y) });
+          const status = nightStatus(a, u);
+          const stroke = EDGE[status];
+          // The merge hands the work on: one bright dot runs the arrow, and the next ticket starts.
+          const handed = span(u, run[a][2] - 0.1, run[a][2] + 0.5);
+          return (
+            <g key={`${a}-${b}`}>
+              <path d={`M${p.x},${p.y} C${mid},${p.y} ${mid},${q.y} ${q.x},${q.y}`} fill="none" style={{ stroke, strokeWidth: 2.5, strokeDasharray: status === "done" ? "6 5" : undefined }} />
+              <path d={`M${q.x - 12},${q.y - 6} L${q.x},${q.y} L${q.x - 12},${q.y + 6} Z`} style={{ fill: stroke }} />
+              {status !== "done" && <circle r={4.5} {...at((u * 0.9) % 1)} style={{ fill: stroke }} />}
+              {handed > 0 && handed < 1 && <circle r={7} {...at(ease.inOut(handed))} style={{ fill: "var(--success)" }} />}
+            </g>
+          );
+        })}
       </svg>
-      {spot.map(([x, y], n) => <Put key={n} x={x} y={y} k={0.87 * (1 + 0.06 * Math.sin(Math.PI * span(u, 2 + n, 2.5 + n)))} w={330} style={{ ["--lit" as string]: done(n) ? 1 - span(u, 2 + n, 3 + n) : 0 }}><div className="film-node is-lit" style={{ position: "static" }}>{card(n, done(n) ? "done" : u >= 1 + n ? "doing" : "todo", lang)}</div></Put>)}
+      {spot.map(([x, y], n) => {
+        const moved = [...run[n]].reverse().find((at) => u >= at) ?? -9;
+        const lit = 1 - span(u, moved, moved + 0.9);
+        const bump = Math.sin(Math.PI * span(u, moved, moved + 0.5));
+        return (
+          <div className="film-node is-lit" key={n} style={{ left: x + (w * k - w) / 2, top: y, width: w, transform: `translate3d(0, -50%, 0) scale(${k * (1 + 0.07 * bump)})`, ["--lit" as string]: lit }}>
+            {card(n, nightStatus(n, u), lang)}
+          </div>
+        );
+      })}
       <div className="vg-clock"><Icon name={hours >= 6 && hours < 12 ? "i-sun" : "i-moon"} size={34} /><span className="num">{String(Math.floor(hours)).padStart(2, "0")}:00</span></div>
-      <div className="vg-count num">{SCENE[lang].merged} {merged}/5</div>
+      <div className="vg-count num">{SCENE[lang].merged} {merged}/{run.length}</div>
     </>
   );
 }

@@ -5,26 +5,26 @@ export const POSTER_WORDS = {
   en: {
     have: ["You have", "a lot of", "agents."], write: ["They", "write", "fast."], who: ["But", "who's", "watching", "them?"], you: "You.", each: ["One", "by one."],
     hand: ["Hand it", "over."], verbs: ["Talk", "Split", "Build", "Merge"], own: ["They claim their own tickets.", "And report back."], no: ["No", "baby-", "sitting."],
-    ask: ["They only ask", "when it's", "your call."], ok: "Done.", sleep: "You sleep.", merged: "merged", count: "Eight.", dawn: ["Good", "mor", "ning", "."], facts: ["Local.", "Free.", "Open."]
+    ask: ["They only ask", "when it's", "your call."], ok: "Done.", sleep: "You sleep.", merged: "merged", count: "All of it.", dawn: ["Good", "mor", "ning", "."], facts: ["Local.", "Free.", "Open."]
   },
   zh: {
     have: ["你有", "一堆", "Agent。"], write: ["它们", "很能", "写。"], who: ["可是", "谁来", "盯着", "它们？"], you: "你。", each: ["挨个", "盯着。"],
     hand: ["把活", "交出去。"], verbs: ["说", "拆", "做", "合"], own: ["它们自己认领。", "自己汇报。"], no: ["不用", "你", "盯。"],
-    ask: ["只有", "要你拍板时", "才来找你。"], ok: "好。", sleep: "你睡觉。", merged: "已合并", count: "8 个。", dawn: ["天", "亮", "了", "。"], facts: ["本地。", "免费。", "开源。"]
+    ask: ["只有", "要你拍板时", "才来找你。"], ok: "好。", sleep: "你睡觉。", merged: "已合并", count: "全部。", dawn: ["天", "亮", "了", "。"], facts: ["本地。", "免费。", "开源。"]
   }
 } as const satisfies Record<Lang, Record<string, string | readonly string[]>>;
 
 /** The lantern film's lines, each with the beats it is up from and until. */
 export const RIVER_LINES: Record<Lang, [string, number, number][]> = {
   en: [
-    ["Eleven at night.", 0, 3.6], ["You turn what you want into eight tickets.", 4, 9.6], ["And you go to bed.", 10, 13.6],
+    ["Eleven at night.", 0, 3.6], ["You turn what you want into tickets.", 4, 9.6], ["And you go to bed.", 10, 13.6],
     ["Agents claim them, branch, and write the code.", 14, 18.6], ["Only what passes its checks is merged.", 19, 24.6],
-    ["The one it isn't sure about, it keeps for you.", 25, 29.6], ["Morning.", 30, 33.6], ["Seven merged. One question waiting.", 34, 37.6], ["You answer in a word.", 38, 40.6]
+    ["The one it isn't sure about, it keeps for you.", 25, 29.6], ["Morning.", 30, 33.6], ["The rest merged. One question waiting.", 34, 37.6], ["You answer in a word.", 38, 40.6]
   ],
   zh: [
-    ["晚上十一点。", 0, 3.6], ["你把想做的事，交代成八张工单。", 4, 9.6], ["然后，去睡了。", 10, 13.6],
+    ["晚上十一点。", 0, 3.6], ["你把想做的事，交代成一张张工单。", 4, 9.6], ["然后，去睡了。", 10, 13.6],
     ["Agent 各自认领，开分支，写代码。", 14, 18.6], ["过了检查的，才会合并。", 19, 24.6],
-    ["拿不准的那一件，它留着等你。", 25, 29.6], ["天亮了。", 30, 33.6], ["七个已经合并，一个问题在等你。", 34, 37.6], ["你答了一句。", 38, 40.6]
+    ["拿不准的那一件，它留着等你。", 25, 29.6], ["天亮了。", 30, 33.6], ["其余都合并了，一个问题在等你。", 34, 37.6], ["你答了一句。", 38, 40.6]
   ]
 };
 
@@ -45,11 +45,11 @@ export const TTY_WORDS = {
 /** The sequencer film's captions, each with the beats it is up from and until, and the machine's own labels. */
 export const SEQ_WORDS = {
   en: {
-    lines: [["Say one sentence.", -2, 3.8], ["It becomes *eight tickets.*", 4, 7.8], ["Agents *claim them* and branch.", 8, 15.8], ["Pull requests, checks. *The board keeps up.*", 16, 26.3], ["Only this beat *waits for you.*", 26.5, 27.9], ["One tap, and *it goes on.*", 28, 31.8], ["Go to bed. *Auto run* merges all night.", 32, 43.8], ["*N pull requests.* You watched none.", 44, 48]] as [string, number, number][],
+    lines: [["Say one sentence.", -2, 3.8], ["It becomes *tickets.*", 4, 7.8], ["Agents *claim them* and branch.", 8, 15.8], ["Pull requests, checks. *The board keeps up.*", 16, 26.3], ["Only this beat *waits for you.*", 26.5, 27.9], ["One tap, and *it goes on.*", 28, 31.8], ["Go to bed. *Auto run* merges all night.", 32, 43.8], ["*N pull requests.* You watched none.", 44, 48]] as [string, number, number][],
     rows: ["To Do", "Doing", "Verifying", "Done"], run: "AUTO RUN", merged: "merged", facts: "Local-first · No account · Free and open source"
   },
   zh: {
-    lines: [["说一句话。", -2, 3.8], ["它被拆成*八张工单*。", 4, 7.8], ["Agent *自己认领*，开分支。", 8, 15.8], ["提 PR，过检查。*看板自己跟上。*", 16, 26.3], ["只有这一拍，*等你*。", 26.5, 27.9], ["你点一下，*接着走*。", 28, 31.8], ["去睡吧。*自动运行*，一夜合并。", 32, 43.8], ["*N 个 PR*，一个没让你盯。", 44, 48]] as [string, number, number][],
+    lines: [["说一句话。", -2, 3.8], ["它被拆成*一张张工单*。", 4, 7.8], ["Agent *自己认领*，开分支。", 8, 15.8], ["提 PR，过检查。*看板自己跟上。*", 16, 26.3], ["只有这一拍，*等你*。", 26.5, 27.9], ["你点一下，*接着走*。", 28, 31.8], ["去睡吧。*自动运行*，一夜合并。", 32, 43.8], ["*N 个 PR*，一个没让你盯。", 44, 48]] as [string, number, number][],
     rows: ["待办", "进行中", "验证中", "完成"], run: "自动运行", merged: "已合并", facts: "本地优先 · 不用注册 · 免费开源"
   }
 };
