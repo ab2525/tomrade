@@ -1183,7 +1183,7 @@ describe("changing a run while it goes", () => {
       t.s.edit(t.project.id, shift.id, { add: [b.id] });
       await t.s.tick();
       const stored = t.s.current(t.project.id)!;
-      expect(insertGate(stored, {}, "coding", 0)).toBeNull();
+      expect(insertGate(stored, {}, 0)).toBeNull();
     } finally {
       await t.ctx.fiber.dispose();
     }
@@ -1332,6 +1332,51 @@ describe("what an agent finds along the way", () => {
       session.state = "error";
       await t.s.tick();
       expect(t.s.current(t.f.project.id)!.failStreak).toBe(1);
+    } finally {
+      await t.f.ctx.fiber.dispose();
+    }
+  });
+
+  const docs = { title: "The export format is not documented", body: "docs/ has no page for it", workType: "general" as const };
+
+  it("general work the model says an agent can do joins the run and is started", async () => {
+    const t = await scene();
+    try {
+      t.llm.triageReply = { decision: "now", why: "The export cannot be used without it" };
+      const told = await t.s.report(t.f.project.id, t.a.key, docs);
+      expect(told.outcome).toBe("inserted");
+      expect(t.llm.seen[0]).toContain("Kind: general work, no code");
+      await t.s.tick();
+      const added = t.s.current(t.f.project.id)!.tickets.find((x) => x.key === told.key)!;
+      expect(t.f.items.get(t.f.project.id, added.itemId)).toMatchObject({ title: docs.title, workType: "general" });
+      expect(t.code.starts.map((s) => s.itemId)).toContain(added.itemId);
+    } finally {
+      await t.f.ctx.fiber.dispose();
+    }
+  });
+
+  it("general work waits for a person when the model says later, or nothing can judge it", async () => {
+    const t = await scene();
+    try {
+      t.llm.triageReply = { decision: "later", why: "Only you can sign it" };
+      expect(await t.s.report(t.f.project.id, t.a.key, { title: "Sign the lease", body: "It is due", workType: "general" })).toMatchObject({ outcome: "later", why: "Only you can sign it" });
+      t.llm.working = false;
+      expect(await t.s.report(t.f.project.id, t.a.key, docs)).toMatchObject({ outcome: "later", why: "Nothing could judge it, so it waits for a person" });
+      await t.s.tick();
+      expect(t.s.current(t.f.project.id)!.tickets.map((x) => x.key)).toEqual([t.a.key]);
+    } finally {
+      await t.f.ctx.fiber.dispose();
+    }
+  });
+
+  it("a rule that leaves work out keeps a finding it matches out, and the model is not asked", async () => {
+    const t = await scene();
+    try {
+      t.s.setRules(t.f.project.id, [{ id: "r1", name: "No documents", when: { workType: "general" }, then: { skip: true } }]);
+      t.llm.triageReply = { decision: "now", why: "x" };
+      expect(await t.s.report(t.f.project.id, t.a.key, docs)).toMatchObject({ outcome: "later", why: "Left out by the rule “No documents”" });
+      expect(t.llm.seen).toEqual([]);
+      expect((await t.s.report(t.f.project.id, t.a.key, finding)).outcome).toBe("inserted");
     } finally {
       await t.f.ctx.fiber.dispose();
     }

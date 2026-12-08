@@ -573,13 +573,16 @@ export class NightShifts extends Service {
       return { outcome: "later" as const, key: item.key, why };
     };
     const gateWord = (gate: NotInserted) => w(`notInserted_${gate}`);
-    const gate = insertGate(shift, from, workType, pending().filter((a) => "ticket" in a).length);
+    const gate = insertGate(shift, from, pending().filter((a) => "ticket" in a).length);
     if (gate) return later(gateWord(gate));
+    // The person's standing word holds with nobody there to overrule it.
+    const rule = ruleFor(this.rules(projectId), item);
+    if (rule?.then.skip) return later(w("ruleSkipped", { name: rule.name }));
     const llm = this.home.get("llm");
     const worker = llm ? await llm.worker().catch(() => null) : null;
     if (!llm || !worker?.ok) return later(w("notInserted_noModel"));
     const verdict = await llm
-      .completeJson(Triage, { system: triageSystem(languageName(this.locale())), user: triageUser(input, from, shift, this.home.agent.brief(projectId)), maxTokens: 600, timeoutMs: 120_000, purpose: "night-shift", ...this.defaultAgent() })
+      .completeJson(Triage, { system: triageSystem(languageName(this.locale())), user: triageUser({ ...input, workType }, from, shift, this.home.agent.brief(projectId)), maxTokens: 600, timeoutMs: 120_000, purpose: "night-shift", ...this.defaultAgent() })
       .catch((err: unknown) => {
         this.home.logger.warn(`auto run triage: ${errorMessage(err)}`);
         return null;
@@ -589,7 +592,7 @@ export class NightShifts extends Service {
     if (verdict.decision !== "now") return later(why || w("notInserted_declined"));
     // Time passed while the model thought: the run may have stopped, or filled up.
     const now = this.running(projectId);
-    const nowGate = now ? insertGate(now, from, workType, pending().filter((a) => "ticket" in a).length) : "halted";
+    const nowGate = now ? insertGate(now, from, pending().filter((a) => "ticket" in a).length) : "halted";
     if (nowGate) return later(gateWord(nowGate));
     arrive({ ticket: insertedTicket(item, from, why, configOf(item, this.rules(projectId), undefined)), why, fromKey: from.key });
     return { outcome: "inserted", key: item.key, why };
@@ -1249,7 +1252,7 @@ export class NightShifts extends Service {
           from: z.string().min(1).describe("The ticket you are working on, e.g. TOM-42"),
           title: z.string().min(1).max(200).describe("What is wrong, as a ticket title"),
           body: z.string().min(1).max(4000).describe("What you saw and where, enough for another agent to start from"),
-          workType: z.enum(["coding", "general"]).optional().describe("general: it needs a person, not code"),
+          workType: z.enum(["coding", "general"]).optional().describe("general: no code, such as a document to write or something only a person can do"),
           projectId: z.string().optional()
         }),
         execute: (args, inv) => this.report(requireProjectId("report_finding", args.projectId, inv), args.from, { title: args.title, body: args.body, ...(args.workType ? { workType: args.workType } : {}) })
