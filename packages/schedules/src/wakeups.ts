@@ -90,14 +90,17 @@ function describe(t: WakeupTrigger, locale: LanguageTag, now: number): string {
 }
 
 /** Why it fired, in words that do not depend on when the tick ran: a re-send after a crash must be the same input. */
-function evaluate(t: WakeupTrigger, locale: LanguageTag, now: number, item: () => { status: ItemStatus } | null): string | null {
+function evaluate(t: WakeupTrigger, locale: LanguageTag, now: number, item: () => { status: ItemStatus } | null, since: () => string[]): string | null {
   const w = SCHEDULE_WORDS(locale);
   switch (t.kind) {
     case "status": {
       const it = item();
       if (!it) return w("wakeupReasonDeleted", { key: t.key });
-      if (it.status === t.status) return w("wakeupReasonStatus", { key: t.key, status: statusName(t.status, locale) });
-      if (it.status === "done" || it.status === "cancelled") return w("wakeupReasonEnded", { key: t.key, status: statusName(it.status, locale), target: statusName(t.status, locale) });
+      // history, not the current status: it may have passed through the target and moved on
+      const seen = since();
+      if (it.status === t.status || seen.includes(t.status)) return w("wakeupReasonStatus", { key: t.key, status: statusName(t.status, locale) });
+      const ended = [...seen].reverse().find((s) => s === "done" || s === "cancelled") as ItemStatus | undefined;
+      if (ended || it.status === "done" || it.status === "cancelled") return w("wakeupReasonEnded", { key: t.key, status: statusName(ended ?? it.status, locale), target: statusName(t.status, locale) });
       return null;
     }
     case "time": return t.dueAt <= now ? SCHEDULE_WORDS(locale)("wakeupReasonTime", { time: untilLabel(t.dueAt, locale, t.dueAt) }) : null;
@@ -237,7 +240,7 @@ export class Wakeups {
           db.prepare("DELETE FROM plugin_schedules_wakeups WHERE id = ?").run(wake.id);
           continue;
         }
-        const reason = evaluate(wake.trigger, locale, now, () => (wake.trigger.kind === "status" ? this.ctx.items.get(projectId, wake.trigger.itemId) : null));
+        const reason = evaluate(wake.trigger, locale, now, () => (wake.trigger.kind === "status" ? this.ctx.items.get(projectId, wake.trigger.itemId) : null), () => (wake.trigger.kind === "status" ? this.ctx.oplog.statusesSince(projectId, wake.trigger.itemId, wake.createdAt) : []));
         if (reason === null) {
           if (now >= wake.expiresAt) this.finish(projectId, wake.id, "expired", w("wakeupExpired", { trigger: describe(wake.trigger, locale, now), time: untilLabel(wake.expiresAt, locale, now) }), now);
           continue;
