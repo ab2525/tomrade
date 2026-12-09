@@ -9,6 +9,7 @@ import type {} from "@tomradex/code-link";
 import type {} from "@tomradex/db";
 import type {} from "@tomradex/ipc";
 import type {} from "@tomradex/items";
+import type {} from "@tomradex/oplog";
 import type {} from "@tomradex/settings";
 import { defineTool, requireProjectId } from "@tomradex/tools";
 import { Cadence, localDate, nextRun } from "./cadence.js";
@@ -216,7 +217,7 @@ const AUTHOR: Author = "ai:automation";
  */
 export class Schedules extends Service {
   static provide = "schedules";
-  static inject = ["db", "items", "boards", "agent"];
+  static inject = ["db", "items", "oplog", "boards", "agent"];
   static Config = SchedulesConfig;
 
   private readonly home: Context;
