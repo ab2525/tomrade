@@ -68,7 +68,9 @@ replacement.
 **Wake-up**:
 A one-shot return to a conversation that an agent asks for: at a time, it gives
 that same conversation one turn whose message says why. Limited per conversation
-and project and in chain depth (only the person's message resets it). It runs on
+and project, and to 5 wake-up turns in a conversation since the person last wrote
+(only a message the person sends from the composer resets it; wake-ups, IM,
+routines and the like do not). It runs on
 this machine while Tomrade is open; one that came due while closed fires once on
 the next start within 24 hours, then is given up. It adds no authority: the turn
 is an ordinary one on the thread.
