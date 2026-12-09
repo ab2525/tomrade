@@ -119,7 +119,7 @@ it("due while closed: fires within 24 hours, expires after", async () => {
   }
 });
 
-it("refuses a 4th in a thread, the 21st in a project, depth 3, bad times, and a call outside a run", async () => {
+it("refuses a 4th in a thread, the 21st in a project, bad times, and a call outside a run", async () => {
   const t = await boot();
   try {
     const when = { afterMinutes: 60 };
@@ -134,23 +134,35 @@ it("refuses a 4th in a thread, the 21st in a project, depth 3, bad times, and a 
 
     for (let i = 0; i < 20 - 4; i++) t.call("schedule_wakeup", { when, note: "n" }, t.inv(t.ctx.agent.newThread(t.project.id, "echo").id));
     expect(() => t.call("schedule_wakeup", { when, note: "n" }, t.inv(t.ctx.agent.newThread(t.project.id, "echo").id))).toThrow(/project already has 20/);
-
-    // a chain: each wake-up's turn schedules the next
-    const c = await boot();
-    try {
-      let run = "r0";
-      for (let d = 0; d < 3; d++) {
-        const made = c.w.schedule(c.project.id, c.thread.id, run, { afterMinutes: 5 }, "chain", T0);
-        run = `r${d + 1}`;
-        c.ctx.db.for(c.project.id).prepare("UPDATE plugin_schedules_wakeups SET fired_run_id = ?, state = 'fired', ended_at = ? WHERE id = ?").run(run, T0, made.id);
-      }
-      expect(() => c.w.schedule(c.project.id, c.thread.id, run, { afterMinutes: 5 }, "chain", T0)).toThrow(/chain/);
-      expect(c.w.schedule(c.project.id, c.thread.id, "someone-typed", { afterMinutes: 5 }, "fresh", T0).depth).toBe(0);
-    } finally {
-      await c.ctx.fiber.dispose();
-    }
   } finally {
     await t.ctx.fiber.dispose();
+  }
+});
+
+it("allows 5 wake-up turns since the person last wrote, refuses the 6th; only the person's message resets", async () => {
+  const c = await boot();
+  try {
+    const fire = (n: number) => {
+      for (let i = 0; i < n; i++) {
+        const made = c.w.schedule(c.project.id, c.thread.id, `r${i}`, { afterMinutes: 5 }, "chain", T0);
+        c.ctx.db.for(c.project.id).prepare("UPDATE plugin_schedules_wakeups SET fired_run_id = ?, state = 'fired', ended_at = ? WHERE id = ?").run(`f${i}`, T0, made.id);
+      }
+    };
+    const again = () => c.w.schedule(c.project.id, c.thread.id, "r", { afterMinutes: 5 }, "chain", T0);
+    fire(5);
+    expect(again).toThrow(/5 wake-up turns since the person last wrote.*ask the person/);
+    // an IM relay, a routine and the like are not the person
+    c.ctx.agent.send(c.project.id, c.thread.id, { kind: "text", text: "relayed" }, { requestId: "im:1", source: { kind: "im" } });
+    await settle();
+    c.ctx.agent.send(c.project.id, c.thread.id, { kind: "text", text: "routine" });
+    await settle();
+    expect(again).toThrow(/since the person last wrote/);
+    // the person's composer send resets it
+    c.ctx.agent.send(c.project.id, c.thread.id, { kind: "text", text: "hi" }, { requestId: "person:1", source: { kind: "person" } });
+    await settle();
+    expect(again().state).toBe("pending");
+  } finally {
+    await c.ctx.fiber.dispose();
   }
 });
 

@@ -565,7 +565,8 @@ export class Agent extends Service implements AgentReader {
       ctx.ipc.handle("agent.deleteThread", (projectId, threadId) => ctx.agent.deleteThread(projectId, threadId));
       ctx.ipc.handle("agent.workdir", (projectId, threadId) => ctx.agent.workdir(projectId, threadId));
       ctx.ipc.handle("agent.send", (projectId, threadId, text, focus, attachments) => {
-        const sent = ctx.agent.send(projectId, threadId, { kind: "text", text, focus, attachments });
+        // The one caller that is positively the person: wake-up limits count from this source.
+        const sent = ctx.agent.send(projectId, threadId, { kind: "text", text, focus, attachments }, { requestId: `person:${randomUUID()}`, source: { kind: "person" } });
         // Only the window sends through here: starts, routines and IM call send() themselves. The engine is the run's, which a fallback may have chosen.
         const engine = ctx.agent.store.runs(projectId, threadId).find((run) => run.id === sent.runId)?.engine ?? null;
         contract(ctx, "analytics")?.activate("agent.chat", "message_sent", engine);
@@ -1727,6 +1728,11 @@ export class Agent extends Service implements AgentReader {
     if (source) media.source = this.media().reference(rc.projectId, rc.threadId, source.id);
     this.appendAndBroadcast(rc.projectId, rc.threadId, "agent", { type: "media", media, caption }, runId);
     return media;
+  }
+
+  /** When the person last wrote in the thread from the composer; null if never. */
+  lastPersonInputAt(projectId: string, threadId: string): number | null {
+    return this.store.lastPersonInputAt(projectId, threadId);
   }
 
   /** A transport retries the same request id without starting a second run, even after restart. */

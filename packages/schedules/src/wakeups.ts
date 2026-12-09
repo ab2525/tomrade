@@ -15,7 +15,7 @@ const HORIZON = 72 * HOUR;
 const KEEP_FINISHED = 7 * 24 * HOUR;
 const MAX_PER_THREAD = 3;
 const MAX_PER_PROJECT = 20;
-const MAX_DEPTH = 3;
+const MAX_SINCE_PERSON = 5;
 
 export type WakeupTrigger = { kind: "time"; dueAt: number } | { kind: "status"; itemId: string; key: string; status: ItemStatus };
 export type WakeupState = "pending" | "fired" | "expired" | "cancelled" | "failed";
@@ -29,7 +29,6 @@ export interface Wakeup {
   state: WakeupState;
   dueAt: number | null;
   expiresAt: number;
-  depth: number;
   createdAt: number;
   firedRunId: string | null;
   endedAt: number | null;
@@ -44,7 +43,6 @@ interface Row {
   note: string;
   due_at: number | null;
   expires_at: number;
-  depth: number;
   created_run_id: string | null;
   created_at: number;
   state: WakeupState;
@@ -62,7 +60,6 @@ const view = (r: Row): Wakeup => ({
   state: r.state,
   dueAt: r.due_at,
   expiresAt: r.expires_at,
-  depth: r.depth,
   createdAt: r.created_at,
   firedRunId: r.fired_run_id,
   endedAt: r.ended_at,
@@ -155,13 +152,14 @@ export class Wakeups {
     if (pending.length >= MAX_PER_THREAD) throw new Error(`This conversation already has ${MAX_PER_THREAD} pending wake-ups (${pending.map((p) => p.id).join(", ")}). Cancel one with cancel_wakeup first.`);
     const inProject = db.prepare("SELECT COUNT(*) AS n FROM plugin_schedules_wakeups WHERE project_id = ? AND state = 'pending'").get(projectId) as { n: number };
     if (inProject.n >= MAX_PER_PROJECT) throw new Error(`This project already has ${MAX_PER_PROJECT} pending wake-ups; wait for some to come or ask the person to cancel some.`);
-    const parent = runId ? (db.prepare("SELECT depth FROM plugin_schedules_wakeups WHERE fired_run_id = ?").get(runId) as { depth: number } | undefined) : undefined;
-    const depth = parent ? parent.depth + 1 : 0;
-    if (depth >= MAX_DEPTH) throw new Error(`Wake-ups cannot chain more than ${MAX_DEPTH} deep without the person writing in between.`);
+    // Counted from the person's composer sends only (source kind "person"); a thread they never wrote in counts from the start.
+    const since = this.ctx.agent.lastPersonInputAt(projectId, threadId) ?? 0;
+    const turns = db.prepare("SELECT COUNT(*) AS n FROM plugin_schedules_wakeups WHERE thread_id = ? AND (state = 'pending' OR (state = 'fired' AND ended_at > ?))").get(threadId, since) as { n: number };
+    if (turns.n >= MAX_SINCE_PERSON) throw new Error(`This conversation already had ${MAX_SINCE_PERSON} wake-up turns since the person last wrote. Do not schedule another: ask the person how to go on.`);
     const id = randomUUID();
     db.prepare(
-      "INSERT INTO plugin_schedules_wakeups (id, project_id, thread_id, trigger_json, note, due_at, expires_at, depth, created_run_id, created_at, state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')"
-    ).run(id, projectId, threadId, JSON.stringify(trigger), note, dueAt, expiresAt, depth, runId, now);
+      "INSERT INTO plugin_schedules_wakeups (id, project_id, thread_id, trigger_json, note, due_at, expires_at, depth, created_run_id, created_at, state) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 'pending')"
+    ).run(id, projectId, threadId, JSON.stringify(trigger), note, dueAt, expiresAt, runId, now);
     this.changed(projectId);
     return this.get(projectId, id)!;
   }
@@ -277,7 +275,7 @@ export class Wakeups {
         title: "Schedule a wake-up",
         mcp: "run",
         description:
-          "Ask Tomrade to give this same conversation one more turn later, once, at a time: `{ afterMinutes }` (1-4320) or `{ at }` (a local HH:MM, its next occurrence, or an ISO 8601 datetime with an offset; 1 minute to 72 hours ahead). Or wait for a ticket: `{ onItemStatus: { key, status } }` wakes you when it reaches that status, even if it moved on between checks (Done covers \"merged\"); if it ends in Done or Cancelled without reaching it, you are woken anyway with that reason. `expiresAfterMinutes` (5-4320, only with `onItemStatus`; default 1440) is how long to wait before giving up quietly. `note` says what you will do when woken. At most 3 pending per conversation. Tell the person when it will come.",
+          "Ask Tomrade to give this same conversation one more turn later, once, at a time: `{ afterMinutes }` (1-4320) or `{ at }` (a local HH:MM, its next occurrence, or an ISO 8601 datetime with an offset; 1 minute to 72 hours ahead). Or wait for a ticket: `{ onItemStatus: { key, status } }` wakes you when it reaches that status, even if it moved on between checks (Done covers \"merged\"); if it ends in Done or Cancelled without reaching it, you are woken anyway with that reason. `expiresAfterMinutes` (5-4320, only with `onItemStatus`; default 1440) is how long to wait before giving up quietly. `note` says what you will do when woken. At most 3 pending per conversation, and at most 5 wake-up turns in a conversation since the person last wrote: past that, ask the person instead. Tell the person when it will come.",
         input: z.object({ when: WakeupWhen, note: z.string().min(1).max(300), expiresAfterMinutes: z.number().int().min(5).max(4320).optional() }),
         execute: ({ when, note, expiresAfterMinutes }, inv) => {
           const { projectId, run } = own("schedule_wakeup", inv);

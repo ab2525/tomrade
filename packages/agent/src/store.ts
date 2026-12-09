@@ -326,6 +326,11 @@ export class AgentStore {
       .run(requestId, threadId, fingerprint, runId, source ? JSON.stringify(source) : null, Date.now());
   }
 
+  lastPersonInputAt(projectId: string, threadId: string): number | null {
+    const row = this.db(projectId).prepare("SELECT MAX(created_at) AS t FROM plugin_agent_inputs WHERE thread_id = ? AND source_json = '{\"kind\":\"person\"}'").get(threadId) as { t: number | null };
+    return row.t;
+  }
+
   threads(projectId: string, surface: ThreadSurface | ThreadSurface[] | null = "assistant"): ThreadSummary[] {
     const surfaces = surface === null ? null : [surface].flat();
     const rows = surfaces
