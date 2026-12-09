@@ -321,3 +321,13 @@ it("schedule_wakeup with onItemStatus: schedules, refuses an unknown key, a tick
     await t.ctx.fiber.dispose();
   }
 });
+
+it("cancel errors, state name included, come out in the person's language", async () => {
+  const t = await boot("zh");
+  try {
+    const id = t.call("schedule_wakeup", { when: { afterMinutes: 30 }, note: "a" }).id as string;
+    t.w.cancel(t.project.id, null, id);
+    expect(() => t.w.cancel(t.project.id, null, id)).toThrow("这个唤醒已经结束（已取消）");
+    expect(() => t.w.cancel(t.project.id, null, "nope")).toThrow("这个对话里没有这个唤醒");
+  } finally { await t.ctx.fiber.dispose(); }
+});
