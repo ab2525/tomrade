@@ -283,3 +283,29 @@ it("a status wake-up ends with the reason when the ticket reaches Done without p
     await t.ctx.fiber.dispose();
   }
 });
+
+it("schedule_wakeup with onItemStatus: schedules, refuses an unknown key, a ticket already there, and expiry without it", async () => {
+  const t = await boot();
+  try {
+    const board = t.ctx.boards.list(t.project.id)[0]!;
+    const item = t.ctx.items.create({ projectId: t.project.id, title: "Watched", boardId: board.id, by: "human" });
+    const when = { onItemStatus: { key: item.key, status: "done" } };
+    const made = t.call("schedule_wakeup", { when, note: "after the merge" });
+    expect(made.trigger).toContain(item.key);
+    expect(made.dueAt).toBeNull();
+    expect(made.expiresAt - Date.now()).toBeGreaterThan(23 * HOUR);
+    expect(t.call("schedule_wakeup", { when, note: "n", expiresAfterMinutes: 60 }).expiresAt - Date.now()).toBeLessThan(2 * HOUR);
+
+    expect(() => t.call("schedule_wakeup", { when: { onItemStatus: { key: "NOPE-999", status: "done" } }, note: "n" })).toThrow(/No ticket NOPE-999/);
+    expect(() => t.call("schedule_wakeup", { when: { onItemStatus: { key: item.key, status: item.status } }, note: "n" })).toThrow(/already/);
+    expect(() => t.call("schedule_wakeup", { when: { afterMinutes: 10 }, note: "n", expiresAfterMinutes: 60 })).toThrow(/only goes with onItemStatus/);
+
+    // fires through the tick once the ticket gets there
+    t.ctx.items.update(t.project.id, item.id, { status: "done" }, "human");
+    await t.ctx.schedules.tick(Date.now() + MIN);
+    await settle();
+    expect(t.w.get(t.project.id, made.id)!.state).toBe("fired");
+  } finally {
+    await t.ctx.fiber.dispose();
+  }
+});

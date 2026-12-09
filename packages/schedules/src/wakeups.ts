@@ -277,7 +277,7 @@ export class Wakeups {
         title: "Schedule a wake-up",
         mcp: "run",
         description:
-          "Ask Tomrade to give this same conversation one more turn later, once, at a time: `{ afterMinutes }` (1-4320) or `{ at }` (a local HH:MM, its next occurrence, or an ISO 8601 datetime with an offset; 1 minute to 72 hours ahead). `note` says what you will do when woken. At most 3 pending per conversation. Tell the person when it will come.",
+          "Ask Tomrade to give this same conversation one more turn later, once, at a time: `{ afterMinutes }` (1-4320) or `{ at }` (a local HH:MM, its next occurrence, or an ISO 8601 datetime with an offset; 1 minute to 72 hours ahead). Or wait for a ticket: `{ onItemStatus: { key, status } }` wakes you when it reaches that status, even if it moved on between checks (Done covers \"merged\"); if it ends in Done or Cancelled without reaching it, you are woken anyway with that reason. `expiresAfterMinutes` (5-4320, only with `onItemStatus`; default 1440) is how long to wait before giving up quietly. `note` says what you will do when woken. At most 3 pending per conversation. Tell the person when it will come.",
         input: z.object({ when: WakeupWhen, note: z.string().min(1).max(300), expiresAfterMinutes: z.number().int().min(5).max(4320).optional() }),
         execute: ({ when, note, expiresAfterMinutes }, inv) => {
           const { projectId, run } = own("schedule_wakeup", inv);
