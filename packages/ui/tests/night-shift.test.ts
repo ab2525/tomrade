@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Item } from "@tomradex/domain";
-import { canLeave, editImpact, factsChosen, runConcurrency, shiftCandidates, stopsAnAgent, shiftNote, shiftOrder, withTaken } from "../src/lib/nightShift";
+import { canLeave, editImpact, factsChosen, runConcurrency, runNeighbors, shiftCandidates, stopsAnAgent, shiftNote, shiftOrder, withTaken } from "../src/lib/nightShift";
 
 const item = (key: string, over: Partial<Item> = {}): Item => ({ id: key, key, title: key, kind: "ticket", status: "todo", priority: 0, rank: 0, blockedBy: [], blocks: [], ...over }) as Item;
 
@@ -29,6 +29,13 @@ describe("what a change to a running plan does", () => {
     expect(["delivered", "done", "failed", "skipped"].some((s) => canLeave(s as never))).toBe(false);
     expect(stopsAnAgent("queued")).toBe(false);
     expect(stopsAnAgent("running")).toBe(true);
+  });
+});
+
+describe("what a running plan draws around itself", () => {
+  it("keeps the open work its tickets wait on or hold up, and nothing further off", () => {
+    const items = [item("IN", { blocks: ["NEXT"], blockedBy: ["BEFORE", "LANDED"] }), item("NEXT", { blockedBy: ["IN"], blocks: ["FAR"] }), item("FAR", { blockedBy: ["NEXT"] }), item("BEFORE", { status: "doing", blocks: ["IN"] }), item("LANDED", { status: "done", blocks: ["IN"] }), item("APART")];
+    expect(runNeighbors(items, new Set(["IN"])).map((i) => i.key)).toEqual(["NEXT", "BEFORE"]);
   });
 });
 

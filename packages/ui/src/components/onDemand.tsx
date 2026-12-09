@@ -1,5 +1,5 @@
 import { lazy, Suspense, useState, type Attributes, type ComponentProps, type ComponentType } from "react";
-import type { IssueBody as IssueBodyNow } from "~/components/issue/IssueBody";
+import type { BodyMarkdown as BodyMarkdownNow, IssueBody as IssueBodyNow } from "~/components/issue/IssueBody";
 import type { FileViewer as FileViewerNow } from "~/components/files/FileViewer";
 import type { NoteEditor as NoteEditorNow } from "~/components/files/NoteEditor";
 import type { AnnouncementBody as AnnouncementBodyNow } from "~/components/dialogs/AnnouncementBody";
@@ -14,6 +14,7 @@ import type { Review as ReviewNow } from "~/components/workspace/agent-panel/Rev
  */
 const Graph = lazy(() => import("~/components/workspace/GraphView").then((m) => ({ default: m.GraphView })));
 const Body = lazy(() => import("~/components/issue/IssueBody").then((m) => ({ default: m.IssueBody })));
+const BodyText = lazy(() => import("~/components/issue/IssueBody").then((m) => ({ default: m.BodyMarkdown })));
 const Viewer = lazy(() => import("~/components/files/FileViewer").then((m) => ({ default: m.FileViewer })));
 const Editor = lazy(() => import("~/components/files/NoteEditor").then((m) => ({ default: m.NoteEditor })));
 const Announcement = lazy(() => import("~/components/dialogs/AnnouncementBody").then((m) => ({ default: m.AnnouncementBody })));
@@ -62,6 +63,15 @@ export function IssueBody(props: ComponentProps<typeof IssueBodyNow>) {
   return (
     <Suspense fallback={<div className={props.className} />}>
       <Body {...props} />
+    </Suspense>
+  );
+}
+
+/** A ticket's description as it reads, where nothing edits it. */
+export function IssueBodyText(props: ComponentProps<typeof BodyMarkdownNow>) {
+  return (
+    <Suspense fallback={null}>
+      <BodyText {...props} />
     </Suspense>
   );
 }

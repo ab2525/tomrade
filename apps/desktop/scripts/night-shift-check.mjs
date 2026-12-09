@@ -42,6 +42,7 @@ const run = async () => {
   const make = (title, status = "todo") => ctx.items.create({ projectId: project.id, boardId: board.id, title, status, workType: "coding", by: "human" });
   const first = make("Add the export button");
   const second = make("Write the export docs");
+  ctx.items.update(project.id, second.id, { body: "Say how the **export** reads to someone new." }, "human");
   const later = make("A long one for a later night, whose title runs on well past the width of the dialog so that it has to wrap", "backlog");
   const general = ctx.items.create({ projectId: project.id, boardId: board.id, title: "Sign the lease", status: "todo", workType: "general", by: "human" });
   const keyOf = (item) => item.key;
@@ -213,9 +214,31 @@ const run = async () => {
   await press(`document.querySelector('[data-testid="plan-proposed-edge"] input')`);
   check("taken, it is drawn solid", await waitFor(`!document.querySelector('.plan-graph path[style*="dasharray"]')`));
   // ── a node's own settings ─────────────────────────────────────────────
-  await press(`${nodeNamed(keyOf(second))}.querySelector('[data-testid="plan-node-cfg"]')`);
-  check("a node opens its settings, and a click on them does not choose it", (await waitFor(`!!${test("plan-config")}`)) && (await $(nodeChosen(keyOf(second)))));
+  // ── a ticket read beside the plan ─────────────────────────────────────
+  const reading = `${test("plan-inspector")}?.dataset.key`;
+  const inspect = (key) => press(`${nodeNamed(key)}.querySelector('[data-testid="plan-node-inspect"]')`);
+  await inspect(keyOf(second));
+  check("a card opens beside the graph to be read, and that does not choose it", (await waitFor(`${reading} === ${JSON.stringify(keyOf(second))}`)) && (await $(nodeChosen(keyOf(second)))), await $(reading));
+  check("with what it says", await waitFor(`!!${test("plan-inspector")}.querySelector('.md-body strong') && ${text("plan-inspector")}.includes('reads to someone new')`), await $(text("plan-inspector")));
+  check("beside the graph, not over or under it", await $(`(() => { const g = ${test("plan-graph")}.getBoundingClientRect(); const p = ${test("plan-inspector")}.getBoundingClientRect(); return p.left >= g.right && Math.abs(p.top - g.top) < 2 && p.bottom <= g.bottom + 2; })()`));
+  check("the card being read holds the graph's focus", await waitFor(`${nodeNamed(keyOf(second))}.closest('.react-flow__node').classList.contains('is-focus') && ${nodeNamed(keyOf(first))}.closest('.react-flow__node').classList.contains('is-up')`));
+  await sleep(300);
+  await shot("plan-inspector");
+  win.setSize(900, 900);
+  check("in a narrow sheet it drops under the graph", await waitFor(`${test("plan-inspector")}.getBoundingClientRect().top >= ${test("plan-graph")}.getBoundingClientRect().bottom && ${test("plan-inspector")}.getBoundingClientRect().width > ${test("plan-graph")}.getBoundingClientRect().width - 2`), await $(`[${test("plan-inspector")}.getBoundingClientRect().top, ${test("plan-graph")}.getBoundingClientRect().bottom, document.querySelector('.sheet-plan').getBoundingClientRect().width]`));
+  await shot("plan-inspector-narrow");
+  win.setSize(1500, 900);
+  await waitFor(`${test("plan-inspector")}.getBoundingClientRect().left >= ${test("plan-graph")}.getBoundingClientRect().right`);
+  check("what it waits on is a click away", (await press(`[...document.querySelectorAll('[data-testid="plan-inspector-tie"]')].find((b) => b.textContent.includes(${JSON.stringify(keyOf(first))}))`)) && (await waitFor(`${reading} === ${JSON.stringify(keyOf(first))}`)), await $(reading));
+  check("planning has no way out to the ticket, which would drop the plan", !(await $(`!!${test("plan-inspector-open")}`)));
+  await press(test("plan-inspector-close"));
+  check("it closes, and the plan is as it was", (await waitFor(`!${test("plan-inspector")}`)) && (await $(`document.querySelectorAll('.plan-node.is-chosen').length`)) === 2);
+  await inspect(keyOf(second));
+  check("its settings for the run are a line above that, until asked for", (await waitFor(`${test("plan-config")}?.dataset.key === ${JSON.stringify(keyOf(second))}`)) && !(await $(`!!${test("plan-config")}.querySelector('select')`)));
+  await press(`${test("plan-config")}.querySelector('.fold-head')`);
+  await waitFor(`!!${test("plan-config")}.querySelector('select')`);
   check("left alone, it goes as the run goes", (await $(text("plan-config-from"))) === "As the run goes", await $(text("plan-config-from")));
+  await sleep(300);
   await shot("plan-config");
   const pick = (selector, value) => $(`(() => { const s = ${selector}; Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, ${JSON.stringify(value)}); s.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
   await pick(`${test("plan-config")}.querySelectorAll('select')[0]`, "terminal");
@@ -298,6 +321,16 @@ const run = async () => {
   check("how to be told is kept on the run", ctx.nightShift.current(project.id)?.settings.notify === "stuck");
   check("who accepts a delivery with no pull request is kept on the run", ctx.nightShift.current(project.id)?.settings.approver === "model");
   check("the running dialog shows the plan graph", await waitFor(`!!${test("plan-graph")} && !!${nodeNamed(keyOf(first))}`));
+  check("what waits on the run stands beside it, faded and not for taking", await waitFor(`${nodeNamed(keyOf(later))}?.dataset.draft === 'ghost' && ${nodeNamed(keyOf(later))}.textContent.includes('Not in this run') && getComputedStyle(${nodeNamed(keyOf(later))}.querySelector('.plan-node-check')).display === 'none'`), await $(`${nodeNamed(keyOf(later))}?.outerHTML.slice(0, 300) ?? null`));
+  check("so the lines stay, and flow", await waitFor(`document.querySelectorAll('.plan-graph .react-flow__edge').length === 2 && document.querySelectorAll('.plan-graph .edge-flow').length === 2`), await $(`[document.querySelectorAll('.plan-graph .react-flow__edge').length, document.querySelectorAll('.plan-graph .edge-flow').length]`));
+  await press(nodeNamed(keyOf(first)));
+  check("a click reads the ticket where it stands, with the run still in view", (await waitFor(`${test("plan-inspector")}?.dataset.key === ${JSON.stringify(keyOf(first))}`)) && (await $(`!!${test("night-shift-going")} && !${test("plan-config")}`)));
+  check("and says where it stands", await waitFor(`${text("plan-inspector-note")}.includes('At work')`), await $(text("plan-inspector-note")));
+  check("the way to the ticket itself is there", await $(`!!${test("plan-inspector-open")}`));
+  await sleep(300);
+  await shot("night-shift-going-read");
+  await press(test("plan-inspector-close"));
+  await waitFor(`!${test("plan-inspector")}`);
   check("a node shows where it stands", await waitFor(`${nodeNamed(keyOf(first))}?.dataset.state === 'running' && ${nodeNamed(keyOf(second))}?.dataset.state === 'queued'`), await $(`${nodeNamed(keyOf(first))}?.dataset.state`));
   check("the timeline says it started", await waitFor(`[...document.querySelectorAll('[data-testid="plan-step"]')].some((s) => s.dataset.kind === 'started' && s.textContent.includes(${JSON.stringify(keyOf(first))}))`));
   check("the setting is kept on the shift", ctx.nightShift.current(project.id)?.settings.mode === "terminal" && ctx.nightShift.current(project.id)?.settings.autoMerge === true);
@@ -347,8 +380,11 @@ const run = async () => {
   // ── changing the plan while it goes ───────────────────────────────────
   const inRun = (id) => ctx.nightShift.current(project.id).tickets.some((x) => x.itemId === id);
   const draft = (key) => `${nodeNamed(key)}?.dataset.draft`;
+  // tied to nothing the run holds, so off the run it has nowhere to stand
+  const apart = ctx.items.create({ projectId: project.id, boardId: board.id, title: "Tidy the changelog", status: "backlog", workType: "coding", by: "human" });
+  ctx.items.update(project.id, general.id, { blocks: [apart.id] }, "human");
   await press(test("plan-edit"));
-  check("editing stands what could join around the plan, faded", await waitFor(`${draft(keyOf(later))} === 'ghost'`), await $(draft(keyOf(later))));
+  check("editing stands what could join around the plan, faded", await waitFor(`${draft(keyOf(apart))} === 'ghost' && ${draft(keyOf(later))} === 'ghost'`), await $(draft(keyOf(apart))));
   await sleep(500);
   await shot("plan-edit");
   await press(nodeNamed(keyOf(later)));
@@ -362,7 +398,7 @@ const run = async () => {
   await sleep(300);
   await shot("plan-edit-draft");
   await press(test("plan-diff-discard"));
-  check("Discard leaves the run as it was", (await waitFor(`!${test("plan-diff")} && !${nodeNamed(keyOf(later))}`)) && inRun(second.id) && !inRun(later.id));
+  check("Discard leaves the run as it was", (await waitFor(`!${test("plan-diff")} && !${nodeNamed(keyOf(apart))} && ${draft(keyOf(later))} === 'ghost'`)) && inRun(second.id) && !inRun(later.id));
   await press(test("plan-edit"));
   await waitFor(`${draft(keyOf(later))} === 'ghost'`);
   await press(nodeNamed(keyOf(later)));
@@ -378,9 +414,18 @@ const run = async () => {
   await press(nodeNamed(keyOf(later)));
   await waitFor(`!${test("plan-diff-apply")}.disabled`);
   await press(test("plan-diff-apply"));
-  check("taken off again, it fades out", await waitFor(`${draft(keyOf(later))} === 'leaving'`, 2000), await $(draft(keyOf(later))));
-  check("and is gone", await waitFor(`!${nodeNamed(keyOf(later))}`));
-  check("off the run too, with nothing else started", !inRun(later.id) && starts.length === 2, starts);
+  check("taken off again, it steps back beside the run", await waitFor(`${draft(keyOf(later))} === 'ghost' && ${nodeNamed(keyOf(later))}.textContent.includes('Not in this run')`, 2000), await $(draft(keyOf(later))));
+  for (const step of ["on", "off"]) {
+    await press(test("plan-edit"));
+    await waitFor(`!!${test("plan-diff")}`);
+    await press(nodeNamed(keyOf(apart)));
+    await waitFor(`!${test("plan-diff-apply")}.disabled`);
+    await press(test("plan-diff-apply"));
+    if (step === "on") await waitFor(`!${test("plan-diff")} && ${nodeNamed(keyOf(apart))}?.dataset.state === 'queued'`);
+  }
+  check("a ticket tied to nothing in the run fades out", await waitFor(`${draft(keyOf(apart))} === 'leaving'`, 2000), await $(draft(keyOf(apart))));
+  check("and is gone", await waitFor(`!${nodeNamed(keyOf(apart))}`));
+  check("off the run too, with nothing else started", !inRun(later.id) && !inRun(apart.id) && starts.length === 2, starts);
 
   // ── stopping ──────────────────────────────────────────────────────────
   await press(test("night-shift-stop"));

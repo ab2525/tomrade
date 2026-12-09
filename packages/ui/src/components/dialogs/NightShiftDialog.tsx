@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import type { NightShiftView, ShiftProposal } from "@tomradex/night-shift";
 import type { Item } from "@tomradex/domain";
@@ -9,12 +9,13 @@ import { Field } from "~/components/dialogs/plugins/parts";
 import { useEngines } from "~/lib/agent";
 import { isFullAccess, permissionLabel, useStartDefaults } from "~/lib/codeLink";
 import { useI18n, type MessageKey } from "~/lib/i18n";
-import { DEFAULT_MAX_CONCURRENCY, canLeave, editImpact, factsChosen, nodeConfig, runConcurrency, shiftCandidates, shiftNote, shiftOrder, stopsAnAgent, UNTIL_DONE_HOURS, useLastNightShift, useNightShift, useNightShiftActions, useOnBattery, useRuleMatches, useShiftPlan, useShiftProposal, useWorkRules, withTaken, type EditImpact, type NodeOverride } from "~/lib/nightShift";
+import { DEFAULT_MAX_CONCURRENCY, canLeave, editImpact, factsChosen, nodeConfig, runConcurrency, runNeighbors, shiftCandidates, shiftNote, shiftOrder, stopsAnAgent, UNTIL_DONE_HOURS, useLastNightShift, useNightShift, useNightShiftActions, useOnBattery, useRuleMatches, useShiftPlan, useShiftProposal, useWorkRules, withTaken, type EditImpact, type NodeOverride } from "~/lib/nightShift";
 import { useAllItems } from "~/lib/queries";
 import { errorSpec, useToast } from "~/lib/toast";
 import { invoke } from "~/lib/api";
 import { NodeConfigPanel, WorkRulesPanel } from "./PlanConfig";
 import { PlanGraph, type PlanDraft } from "./PlanGraph";
+import { PlanInspector } from "./PlanInspector";
 import { reportAction } from "~/lib/analytics";
 
 const HALT_WORD: Record<string, MessageKey> = { stopped: "nightShift.lastStopped", deadline: "nightShift.lastDeadline", budget: "nightShift.lastBudget", failures: "nightShift.lastFailures" };
@@ -112,17 +113,20 @@ interface PlanEditing {
   live: boolean;
   onToggle: (id: string) => void;
   onAdd: (ids: string[]) => void;
-  onConfigure: (id: string) => void;
 }
 
-/** The run as the plan drew it, with each node where it stands; while it is edited, what could join stands faded around it. */
-function GoingGraph({ projectId, shift, onOpenIssue, editing }: { projectId: string; shift: NightShiftView; onOpenIssue: (id: string) => void; editing: PlanEditing }) {
+/**
+ * The run as the plan drew it, with each node where it stands, and the open work it is tied to standing faded beside it, so the lines
+ * between them stay; while it is edited, what could join stands there too. A card opens beside the graph to be read.
+ */
+function GoingGraph({ projectId, shift, onOpenIssue, editing, inspected, onInspect, settingsOf }: { projectId: string; shift: NightShiftView; onOpenIssue: (id: string) => void; editing: PlanEditing; inspected: string | null; onInspect: (id: string | null) => void; settingsOf: (item: Item) => ReactNode }) {
   const { t } = useI18n();
   const all = useAllItems(projectId);
   const { adds, removes, leaving, live, candidates } = editing;
   const byId = useMemo(() => new Map(shift.tickets.map((ticket) => [ticket.itemId, ticket])), [shift.tickets]);
+  const beside = useMemo(() => new Set(runNeighbors(all.data ?? [], new Set(byId.keys())).map((item) => item.id)), [all.data, byId]);
   const ghosts = useMemo(() => new Set(live ? candidates.map((item) => item.id) : []), [live, candidates]);
-  const items = useMemo(() => (all.data ?? []).filter((item) => byId.has(item.id) || ghosts.has(item.id) || leaving.has(item.id)), [all.data, byId, ghosts, leaving]);
+  const items = useMemo(() => (all.data ?? []).filter((item) => byId.has(item.id) || beside.has(item.id) || ghosts.has(item.id) || leaving.has(item.id)), [all.data, byId, beside, ghosts, leaving]);
   const chosen = useMemo(() => new Set([...byId.keys(), ...adds]), [byId, adds]);
   const shown = new Set(items.map((item) => item.id));
   const links = [
@@ -130,32 +134,43 @@ function GoingGraph({ projectId, shift, onOpenIssue, editing }: { projectId: str
     // where an added ticket came from: not a dependency, so it stays dashed
     ...shift.tickets.flatMap((ticket) => (ticket.origin && shown.has(ticket.origin.fromId) && shown.has(ticket.itemId) ? [{ from: ticket.origin.fromId, to: ticket.itemId, firm: false }] : []))
   ];
-  const draftOf = (id: string): PlanDraft | undefined => (leaving.has(id) ? "leaving" : removes.has(id) ? "remove" : adds.has(id) ? "add" : byId.has(id) ? undefined : "ghost");
+  // what stays beside the run has nowhere to fade out to
+  const draftOf = (id: string): PlanDraft | undefined => (leaving.has(id) && !beside.has(id) ? "leaving" : removes.has(id) ? "remove" : adds.has(id) ? "add" : byId.has(id) ? undefined : "ghost");
   const subOf = (item: Item) => {
     const ticket = byId.get(item.id);
     if (adds.has(item.id)) return t("nightShift.editAddNote");
-    if (!ticket) return null;
+    if (!ticket) return beside.has(item.id) ? t("nightShift.outsideRun") : null;
     if (removes.has(item.id)) return t(stopsAnAgent(ticket.state) ? "nightShift.editStopNote" : "nightShift.editRemoveNote");
     const from = ticket.origin ? t("nightShift.addedFrom", { key: ticket.origin.fromKey, why: ticket.origin.why }) : ticket.joinedAt ? t("nightShift.addedByYou") : null;
     return [t(`nightShift.state_${ticket.state}` as MessageKey), ticket.note, from].filter(Boolean).join(" · ");
   };
   if (!items.length) return null;
+  const reading = inspected ? (all.data ?? []).find((item) => item.id === inspected) : undefined;
   return (
-    <PlanGraph
-      items={items}
-      links={links}
-      chosen={chosen}
-      subOf={subOf}
-      subs={items.map((item) => `${subOf(item)}:${draftOf(item.id)}`).join("|")}
-      onToggle={live ? editing.onToggle : onOpenIssue}
-      {...(live ? { onAdd: editing.onAdd, onConfigure: editing.onConfigure, hint: t("nightShift.editHint") } : {})}
-      stateOf={(id) => byId.get(id)?.state}
-      addedOf={(id) => { const ticket = byId.get(id); return !!ticket?.origin || !!ticket?.joinedAt; }}
-      draftOf={draftOf}
-      freshOf={(id) => Date.now() - (byId.get(id)?.joinedAt ?? 0) < FRESH_MS}
-      configurableOf={(id) => { const state = byId.get(id)?.state; return !state || state === "queued"; }}
-      editing={live}
-    />
+    <div className="plan-stage">
+      <PlanGraph
+        items={items}
+        links={links}
+        chosen={chosen}
+        subOf={subOf}
+        subs={items.map((item) => `${subOf(item)}:${draftOf(item.id)}`).join("|")}
+        onToggle={live ? editing.onToggle : onInspect}
+        onInspect={onInspect}
+        inspected={inspected}
+        {...(live ? { onAdd: editing.onAdd, hint: t("nightShift.editHint") } : {})}
+        stateOf={(id) => byId.get(id)?.state}
+        addedOf={(id) => { const ticket = byId.get(id); return !!ticket?.origin || !!ticket?.joinedAt; }}
+        draftOf={draftOf}
+        freshOf={(id) => Date.now() - (byId.get(id)?.joinedAt ?? 0) < FRESH_MS}
+        editing={live}
+      />
+      {reading && (
+        // a draft is lost with the dialog, so the way out to the ticket waits until it is applied or dropped
+        <PlanInspector item={reading} items={all.data ?? []} note={subOf(reading)} onInspect={onInspect} onClose={() => onInspect(null)} {...(live ? {} : { onOpenIssue })}>
+          {settingsOf(reading)}
+        </PlanInspector>
+      )}
+    </div>
   );
 }
 
@@ -237,6 +252,7 @@ function Going({ projectId, shift, onClose, onOpenIssue }: { projectId: string; 
   const removes = useMemo(() => new Set([...wantRemoved].filter((id) => { const ticket = byId.get(id); return !!ticket && canLeave(ticket.state); })), [wantRemoved, byId]);
   const configured = Object.keys(nodes).filter((id) => adds.has(id) || (byId.get(id)?.state === "queued" && !removes.has(id)));
   const candidates = useMemo(() => shiftCandidates(all.data ?? []).filter((item) => !byId.has(item.id)), [all.data, byId]);
+  const joinable = useMemo(() => new Set(candidates.map((item) => item.id)), [candidates]);
   const impacts = useMemo(() => (live ? editImpact(all.data ?? [], shift.tickets, adds, removes) : []), [live, all.data, shift.tickets, adds, removes]);
   const stopping = [...removes].flatMap((id) => { const ticket = byId.get(id); return ticket && stopsAnAgent(ticket.state) ? [ticket.key] : []; });
   const toggleIn = (set: ReadonlySet<string>, id: string) => {
@@ -247,10 +263,12 @@ function Going({ projectId, shift, onClose, onOpenIssue }: { projectId: string; 
   const toggle = (id: string) => {
     const ticket = byId.get(id);
     setNote(ticket && !canLeave(ticket.state) ? t("nightShift.editKept", { key: ticket.key }) : null);
-    if (!ticket) setAdds((now) => toggleIn(now, id));
-    else if (canLeave(ticket.state)) setRemoves((now) => toggleIn(now, id));
+    // beside the run stands work that cannot join it: under way elsewhere, or not a ticket
+    if (!ticket) {
+      if (joinable.has(id)) setAdds((now) => toggleIn(now, id));
+    } else if (canLeave(ticket.state)) setRemoves((now) => toggleIn(now, id));
   };
-  const addAll = (ids: string[]) => setAdds((now) => new Set([...now, ...ids.filter((id) => !byId.has(id))]));
+  const addAll = (ids: string[]) => setAdds((now) => new Set([...now, ...ids.filter((id) => joinable.has(id))]));
   const reset = () => {
     setEditing(false);
     setAdds(new Set());
@@ -270,8 +288,19 @@ function Going({ projectId, shift, onClose, onOpenIssue }: { projectId: string; 
         onError: (err) => toast(errorSpec(err))
       }
     );
-  const focusItem = focus ? (all.data ?? []).find((item) => item.id === focus) : undefined;
   const ready = (engines.data ?? []).filter((e) => e.ok && e.capabilities.includes("code") && (shift.settings.mode === "terminal" || !e.terminalOnly));
+  // what has begun keeps the settings it began with
+  const settingsOf = (item: Item) =>
+    live && (byId.has(item.id) ? byId.get(item.id)!.state === "queued" : joinable.has(item.id)) && (
+      <NodeConfigPanel
+        item={item}
+        rule={(workRules.data ?? []).find((r) => r.id === ruleMatches.data?.[item.id])}
+        override={item.id in nodes ? (nodes[item.id] ?? undefined) : byId.get(item.id)?.config}
+        engines={ready}
+        allEngines={engines.data ?? []}
+        onChange={(next) => setNodes((now) => ({ ...now, [item.id]: next }))}
+      />
+    );
   const added = shift.tickets.filter((ticket) => ticket.origin || ticket.joinedAt).length;
   const until = new Date(shift.deadlineAt).toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" });
   const facts = [
@@ -287,7 +316,10 @@ function Going({ projectId, shift, onClose, onOpenIssue }: { projectId: string; 
       projectId={projectId}
       shift={shift}
       onOpenIssue={onOpenIssue}
-      editing={{ candidates, adds, removes, leaving, live, onToggle: toggle, onAdd: addAll, onConfigure: setFocus }}
+      editing={{ candidates, adds, removes, leaving, live, onToggle: toggle, onAdd: addAll }}
+      inspected={focus}
+      onInspect={setFocus}
+      settingsOf={settingsOf}
     />
   );
   return (
@@ -306,17 +338,6 @@ function Going({ projectId, shift, onClose, onOpenIssue }: { projectId: string; 
           </div>
           {live && <PlanDiff added={adds.size} removed={removes.size} configured={configured.filter((id) => !adds.has(id)).length} impacts={impacts} stopping={stopping} note={note} busy={edit.isPending} onAddThem={addAll} onDiscard={reset} onApply={apply} />}
           {view === "graph" ? graph : <TicketRows shift={shift} onOpenIssue={onOpenIssue} />}
-          {live && focusItem && (
-            <NodeConfigPanel
-              item={focusItem}
-              rule={(workRules.data ?? []).find((r) => r.id === ruleMatches.data?.[focusItem.id])}
-              override={focusItem.id in nodes ? (nodes[focusItem.id] ?? undefined) : byId.get(focusItem.id)?.config}
-              engines={ready}
-              allEngines={engines.data ?? []}
-              onChange={(next) => setNodes((now) => ({ ...now, [focusItem.id]: next }))}
-              onClose={() => setFocus(null)}
-            />
-          )}
           <Timeline shift={shift} onOpenIssue={onOpenIssue} />
         </div>
       </DialogBody>
@@ -444,7 +465,7 @@ function SetUp({ projectId, onClose }: { projectId: string; onClose: () => void 
     return node ? t("nightShift.goesTo", { name: node.device.name }) : null;
   };
   const subOf = (item: Item) => [noteOf(item) ?? whyLeft.get(item.id), goesTo(item), sourceOf(item)].filter(Boolean).join(" · ") || null;
-  const focusItem = focus ? candidates.find((i) => i.id === focus) : undefined;
+  const focusItem = focus ? planned.find((i) => i.id === focus) : undefined;
   const shownIds = new Set(candidates.map((i) => i.id));
   const links = [
     ...candidates.flatMap((i) => i.blocks.filter((to) => shownIds.has(to) && !taken.some((e) => e.from === i.id && e.to === to)).map((to) => ({ from: i.id, to, firm: true }))),
@@ -543,8 +564,9 @@ function SetUp({ projectId, onClose }: { projectId: string; onClose: () => void 
             <button type="button" className="btn btn-ghost" data-testid="plan-pick-none" onClick={pickNone}>{t("nightShift.pickNone")}</button>
             <span className="meta-txt" role="status" data-testid="plan-pick-note">{pickNote}</span>
           </div>
+          <div className="plan-stage">
           {view === "graph" ? (
-            candidates.length > 0 && <PlanGraph items={candidates} links={links} chosen={chosen} subOf={subOf} subs={candidates.map(subOf).join("|")} onToggle={toggle} onAdd={add} onConfigure={setFocus} />
+            candidates.length > 0 && <PlanGraph items={candidates} links={links} chosen={chosen} subOf={subOf} subs={candidates.map(subOf).join("|")} onToggle={toggle} onAdd={add} onInspect={setFocus} inspected={focus} />
           ) : (
             <div className="inbox-list night-shift-pick" data-testid="night-shift-pick">
               {candidates.map((item) => {
@@ -554,26 +576,21 @@ function SetUp({ projectId, onClose }: { projectId: string; onClose: () => void 
                     <input type="checkbox" checked={chosen.has(item.id)} onChange={() => toggle(item.id)} />
                     <span className="cfg-name"><span className="num">{item.key}</span> {item.title}</span>
                     {note && <span className="meta-txt" data-testid="night-shift-note">{note}</span>}
-                    <button type="button" className="btn btn-icon" aria-label={t("nightShift.configure", { key: item.key })} title={t("nightShift.configure", { key: item.key })} onClick={(event) => { event.preventDefault(); setFocus(item.id); }}>
-                      <Icon name="i-sliders" size={13} />
+                    <button type="button" className="btn btn-icon" aria-label={t("nightShift.inspect", { key: item.key })} title={t("nightShift.inspect", { key: item.key })} onClick={(event) => { event.preventDefault(); setFocus(item.id); }}>
+                      <Icon name="i-panel" size={13} />
                     </button>
                   </label>
                 );
               })}
             </div>
           )}
+          {focusItem && (
+            <PlanInspector item={focusItem} items={planned} note={subOf(focusItem)} onInspect={setFocus} onClose={() => setFocus(null)}>
+              {shownIds.has(focusItem.id) && <NodeConfigPanel item={focusItem} rule={ruleOf(focusItem.id)} override={overrides[focusItem.id]} engines={ready} allEngines={engines.data ?? []} onChange={(next) => setOverride(focusItem.id, next)} />}
+            </PlanInspector>
+          )}
+          </div>
         </Field>
-        {focusItem && (
-          <NodeConfigPanel
-            item={focusItem}
-            rule={ruleOf(focusItem.id)}
-            override={overrides[focusItem.id]}
-            engines={ready}
-            allEngines={engines.data ?? []}
-            onChange={(next) => setOverride(focusItem.id, next)}
-            onClose={() => setFocus(null)}
-          />
-        )}
         {proposed.length > 0 && (
           <Field label={t("nightShift.proposed")}>
             <p className="meta-txt">{t("nightShift.proposedHint")}</p>

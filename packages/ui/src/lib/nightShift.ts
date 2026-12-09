@@ -142,6 +142,11 @@ export const canLeave = (state: TicketState): boolean => state === "queued" || A
 /** Already at work outside the run: the run waits for it to land. */
 export const atWorkElsewhere = (item: Item): boolean => item.status === "doing" || item.status === "verifying";
 
+/** Open work a run does not hold but is tied to by a dependency: what it waits on outside, and what it would unblock. */
+export function runNeighbors(items: readonly Item[], inRun: ReadonlySet<string>): Item[] {
+  return items.filter((item) => !inRun.has(item.id) && item.status !== "done" && item.status !== "cancelled" && (item.blocks.some((id) => inRun.has(id)) || item.blockedBy.some((id) => inRun.has(id))));
+}
+
 export type EditImpact =
   /** It waits on a ticket this change takes off the run. */
   | { kind: "orphaned"; key: string; keys: string[] }

@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useState } from "react";
 import type { EngineView } from "@tomradex/agent";
 import type { Item } from "@tomradex/domain";
 import type { WorkRule } from "@tomradex/night-shift";
@@ -62,25 +62,20 @@ function ApproverSelect({ id, value, onChange }: { id: string; value: "person" |
 }
 
 /** One node's own settings. What the person leaves alone goes as a rule or the run says, and it shows which. */
-export function NodeConfigPanel({ item, rule, override, engines, allEngines, onChange, onClose }: { item: Item; rule: WorkRule | undefined; override: NodeOverride | undefined; engines: EngineView[]; allEngines: EngineView[]; onChange: (next: NodeOverride | null) => void; onClose: () => void }) {
+export function NodeConfigPanel({ item, rule, override, engines, allEngines, onChange }: { item: Item; rule: WorkRule | undefined; override: NodeOverride | undefined; engines: EngineView[]; allEngines: EngineView[]; onChange: (next: NodeOverride | null) => void }) {
   const { t } = useI18n();
   const id = useId();
   const own = override ?? {};
   const { config, from } = nodeConfig(override, rule);
   const engine = allEngines.find((e) => e.id === config.engine);
   const permissions = config.mode !== "terminal" ? engine?.permissionModes : undefined;
-  // it opens below the graph, which can leave it under the fold of the dialog
-  const panel = useRef<HTMLElement>(null);
-  useEffect(() => {
-    panel.current?.scrollIntoView({ block: "nearest" });
-  }, [item.id]);
+  // One line until asked for, so the ticket's own words come first; it stays as it was left from card to card.
+  const [open, setOpen] = useState(false);
+  const source = from === "manual" ? t("nightShift.fromManual") : from === "rule" ? t("nightShift.fromRule", { name: rule!.name }) : t("nightShift.fromRun");
   return (
-    <section ref={panel} className="plan-config" data-testid="plan-config" aria-label={t("nightShift.configure", { key: item.key })}>
-      <div className="plan-config-head">
-        <span className="cfg-name"><span className="num">{item.key}</span> {item.title}</span>
-        <span className="meta-txt" data-testid="plan-config-from">{from === "manual" ? t("nightShift.fromManual") : from === "rule" ? t("nightShift.fromRule", { name: rule!.name }) : t("nightShift.fromRun")}</span>
-        <button type="button" className="btn btn-icon" aria-label={t("common.close")} title={t("common.close")} onClick={onClose}><Icon name="i-close" size={13} /></button>
-      </div>
+    <div className="plan-config" data-testid="plan-config" data-key={item.key}>
+      <Fold id="plan-config" title={<>{t("nightShift.nodeSettings")} · <span data-testid="plan-config-from">{source}</span></>} open={open} onToggle={() => setOpen((o) => !o)}>
+      <div className="plan-config-body">
       <div className="plan-config-grid">
         <Field label={t("nightShift.where")} htmlFor={`${id}-where`}>
           <WhereSelect id={`${id}-where`} value={own.mode} onChange={(mode) => onChange(without(own, "mode", mode))} />
@@ -111,7 +106,9 @@ export function NodeConfigPanel({ item, rule, override, engines, allEngines, onC
         </Field>
       </div>
       {override && <button type="button" className="tlink" data-testid="plan-config-reset" onClick={() => onChange(null)}>{t("nightShift.resetNode")}</button>}
-    </section>
+      </div>
+      </Fold>
+    </div>
   );
 }
 

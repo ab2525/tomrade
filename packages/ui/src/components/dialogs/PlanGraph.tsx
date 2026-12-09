@@ -31,14 +31,14 @@ interface PlanNodeData extends Record<string, unknown> {
   /** It joined a moment ago, and arrives with a flourish. */
   fresh: boolean;
   onToggle: (id: string) => void;
-  onConfigure: ((id: string) => void) | undefined;
+  onInspect: ((id: string) => void) | undefined;
 }
 type PlanFlowNode = Node<PlanNodeData, "plan">;
 export type PlanDraft = "ghost" | "add" | "remove" | "leaving";
 
 /** The board's own card, with what a plan adds around it. */
 function PlanNodeView({ data }: NodeProps<PlanFlowNode>) {
-  const { item, chosen, sub, state, added, draft, fresh, onToggle, onConfigure } = data;
+  const { item, chosen, sub, state, added, draft, fresh, onToggle, onInspect } = data;
   const { t } = useI18n();
   return (
     <div className={`gnode plan-node${chosen ? " is-chosen" : ""}`} style={{ width: NODE_W }} data-testid="plan-node" data-key={item.key} data-state={state} data-added={added || undefined} data-draft={draft} data-fresh={fresh || undefined} aria-pressed={state ? undefined : chosen} title={sub ?? undefined}>
@@ -51,18 +51,18 @@ function PlanNodeView({ data }: NodeProps<PlanFlowNode>) {
           {sub}
         </span>
       )}
-      {onConfigure && <button
+      {onInspect && <button
         type="button"
-        className="btn btn-icon plan-node-cfg nopan"
-        aria-label={t("nightShift.configure", { key: item.key })}
-        title={t("nightShift.configure", { key: item.key })}
-        data-testid="plan-node-cfg"
+        className="btn btn-icon plan-node-inspect nopan"
+        aria-label={t("nightShift.inspect", { key: item.key })}
+        title={t("nightShift.inspect", { key: item.key })}
+        data-testid="plan-node-inspect"
         onClick={(event) => {
           event.stopPropagation();
-          onConfigure(item.id);
+          onInspect(item.id);
         }}
       >
-        <Icon name="i-sliders" size={13} />
+        <Icon name="i-panel" size={13} />
       </button>}
       <Handle type="source" position={Position.Right} />
     </div>
@@ -81,18 +81,19 @@ interface PlanGraphProps {
   onToggle: (id: string) => void;
   /** Absent in a run: the box is for choosing, and nothing is left to choose. */
   onAdd?: (ids: string[]) => void;
-  onConfigure?: (id: string) => void;
+  /** Opens the ticket beside the graph, to be read and set up. */
+  onInspect?: (id: string) => void;
+  /** The ticket open beside the graph: it holds the focus while nothing is pointed at. */
+  inspected?: string | null;
   stateOf?: (id: string) => string | undefined;
   addedOf?: (id: string) => boolean;
   draftOf?: (id: string) => PlanDraft | undefined;
   freshOf?: (id: string) => boolean;
-  /** Absent, every node opens its settings. */
-  configurableOf?: (id: string) => boolean;
   hint?: string;
   editing?: boolean;
 }
 
-function Canvas({ items, links, chosen, subOf, subs, onToggle, onAdd, onConfigure, stateOf, addedOf, draftOf, freshOf, configurableOf, hint }: PlanGraphProps) {
+function Canvas({ items, links, chosen, subOf, subs, onToggle, onAdd, onInspect, inspected = null, stateOf, addedOf, draftOf, freshOf, hint }: PlanGraphProps) {
   const { t } = useI18n();
   const flow = useReactFlow();
   const region = useRef<HTMLDivElement>(null);
@@ -105,7 +106,7 @@ function Canvas({ items, links, chosen, subOf, subs, onToggle, onAdd, onConfigur
   const placed = useMemo(() => layout(items, links, heights), [ids, shape, heights]);
   const shownIds = useMemo(() => new Set(items.map((i) => i.id)), [items]);
   const statusOf = useMemo(() => new Map(items.map((i) => [i.id, i.status])), [items]);
-  const { focus, hoverSoon } = useGraphFocus(links, shownIds, null);
+  const { focus, hoverSoon } = useGraphFocus(links, shownIds, inspected);
   const toggle = useRef(onToggle);
   toggle.current = onToggle;
   const [nodes, setNodes, onNodesChangeInternal] = useNodesState<PlanFlowNode>([]);
@@ -125,7 +126,7 @@ function Canvas({ items, links, chosen, subOf, subs, onToggle, onAdd, onConfigur
         position: placed.pos.get(item.id) ?? { x: 0, y: 0 },
         selected: false,
         measured: measured.get(item.id),
-        data: { item, chosen: chosen.has(item.id), sub: subOf(item), state: stateOf?.(item.id), added: addedOf?.(item.id) ?? false, draft: draftOf?.(item.id), fresh: freshOf?.(item.id) ?? false, onToggle: (id: string) => toggle.current(id), onConfigure: (configurableOf?.(item.id) ?? true) ? onConfigure : undefined },
+        data: { item, chosen: chosen.has(item.id), sub: subOf(item), state: stateOf?.(item.id), added: addedOf?.(item.id) ?? false, draft: draftOf?.(item.id), fresh: freshOf?.(item.id) ?? false, onToggle: (id: string) => toggle.current(id), onInspect },
         ...nodeLook(focus, item.id)
       }));
     });
@@ -142,6 +143,31 @@ function Canvas({ items, links, chosen, subOf, subs, onToggle, onAdd, onConfigur
     const frame = requestAnimationFrame(() => fitRef.current());
     return () => cancelAnimationFrame(frame);
   }, [settled, placed]);
+  // The ticket read beside the graph takes room from it: a view nobody moved fits again, and the card being read stays in sight.
+  const reveal = () => {
+    const card = inspected ? region.current?.querySelector(`.react-flow__node[data-id="${inspected}"]`)?.getBoundingClientRect() : undefined;
+    const view = region.current?.getBoundingClientRect();
+    if (card && view && (card.left < view.left || card.right > view.right || card.top < view.top || card.bottom > view.bottom)) void flow.fitView({ nodes: [{ id: inspected! }], minZoom: flow.getZoom(), maxZoom: flow.getZoom(), duration: 200 });
+  };
+  const revealRef = useRef(reveal);
+  revealRef.current = reveal;
+  useEffect(() => {
+    let frame = 0;
+    const resized = new ResizeObserver(() => {
+      if (!touched.current) fitRef.current();
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => revealRef.current());
+    });
+    resized.observe(region.current!);
+    return () => {
+      resized.disconnect();
+      cancelAnimationFrame(frame);
+    };
+  }, []);
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => revealRef.current());
+    return () => cancelAnimationFrame(frame);
+  }, [inspected]);
 
   const edges = useMemo(
     (): Edge[] =>

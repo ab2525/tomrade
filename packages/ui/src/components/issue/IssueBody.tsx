@@ -158,7 +158,7 @@ function BodyRead({ projectId, body, className, onEdit }: { projectId: string; b
 }
 
 /** Rendered body text: store files drawn from Files by id, drafts from memory, links that open rather than edit. */
-function BodyMarkdown({ projectId, text, drafts }: { projectId: string; text: string; drafts?: ReadonlyMap<string, Draft> }) {
+export function BodyMarkdown({ projectId, text, drafts }: { projectId: string; text: string; drafts?: ReadonlyMap<string, Draft> }) {
   const { t } = useI18n();
   const toast = useToast();
   const navigate = useNavigate();

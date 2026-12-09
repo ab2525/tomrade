@@ -11,6 +11,28 @@
 /* the sheet's own height less what stands above the graph, so it opens filling the view */
 .plan-graph { flex: none; height: clamp(340px, calc(100cqh - 330px), 860px); border: 1px solid var(--border); border-radius: var(--radius-md); overflow: hidden; background: var(--surface); }
 .plan-graph .react-flow__handle { opacity: 0; pointer-events: none; }
+/* the graph or the list, and beside it the ticket being read: as tall as the graph, scrolling by itself */
+.plan-stage { display: flex; align-items: stretch; gap: var(--space-3); min-width: 0; }
+.plan-stage > :first-child { flex: 1; min-width: 0; }
+.plan-inspector {
+  flex: none; display: flex; flex-direction: column; gap: var(--space-2); width: 380px; max-height: clamp(340px, calc(100cqh - 330px), 860px);
+  padding: var(--space-3); overflow-y: auto; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface);
+}
+.plan-inspector > * { flex: none; }
+.plan-inspector-title { margin: 0; font-size: var(--text-base); font-weight: 600; line-height: var(--leading-dense); overflow-wrap: anywhere; }
+.plan-inspector-facts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); font-size: var(--text-sm); color: var(--fg-2); }
+.plan-inspector-facts > span { display: inline-flex; align-items: center; gap: 5px; }
+.plan-inspector-ties { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; }
+.plan-inspector-tie { display: flex; align-items: center; gap: 5px; max-width: 100%; font-size: var(--text-sm); color: var(--fg-2); cursor: pointer; }
+.plan-inspector-tie > * { flex: none; }
+.plan-inspector-tie > :last-child { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.plan-inspector-tie:hover { color: var(--accent); }
+.plan-inspector .md-body { padding-top: var(--space-2); border-top: 1px solid var(--border-soft); font-size: var(--text-sm); }
+@container (max-width: 880px) {
+  .plan-stage { flex-direction: column; }
+  .plan-stage > :first-child { flex: none; }
+  .plan-inspector { width: auto; max-height: 360px; }
+}
 /* the plan draws the board's graph: what it adds is a tick, a settings button, a note under the card, and where a run stands */
 .plan-canvas { position: absolute; inset: 0; display: flex; flex-direction: column; }
 .plan-flow { position: relative; flex: 1; min-height: 0; }
@@ -38,6 +60,8 @@
 .plan-graph.is-editing { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 0 32px -10px var(--accent); }
 .plan-graph .plan-node[data-draft="ghost"]:not(.is-chosen) .card { border-style: dashed; opacity: 0.5; transition: opacity var(--motion-fast) var(--ease-standard); }
 .plan-graph .plan-node[data-draft="ghost"]:not(.is-chosen):hover .card { opacity: 0.9; }
+/* outside an edit, what stands beside the run is there to be read, not taken */
+.plan-graph:not(.is-editing) .plan-node[data-draft="ghost"] .plan-node-check { display: none; }
 .plan-node[data-draft="add"] .card { border-style: dashed; border-color: var(--accent); }
 .plan-node[data-draft="remove"] .card { border-color: var(--danger); opacity: 0.62; }
 .plan-node[data-draft="remove"] .card-title { text-decoration: line-through; }
@@ -80,8 +104,11 @@
 .plan-view button { display: inline-flex; align-items: center; gap: 6px; }
 .plan-node[data-added] .card { border-style: dashed; border-width: 2px; }
 .plan-node-added { margin-right: 4px; padding: 0 5px; border-radius: 4px; font-size: var(--text-xs); color: var(--bg); background: var(--accent); }
-.plan-node-cfg { position: absolute; top: -9px; right: -9px; z-index: 1; width: 22px; height: 22px; border: 1px solid var(--border); border-radius: 6px; color: var(--meta); background: var(--surface); }
-.plan-config, .plan-rule { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); }
+.plan-node-inspect { position: absolute; top: -9px; right: -9px; z-index: 1; width: 22px; height: 22px; border: 1px solid var(--border); border-radius: 6px; color: var(--meta); background: var(--surface); }
+.plan-rule { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); }
+.plan-config .fold { margin-top: 0; }
+.plan-config-body { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); padding-top: var(--space-2); }
+.plan-config-body > .plan-config-grid { align-self: stretch; grid-template-columns: 1fr 1fr; }
 .plan-config-head, .plan-rule-head { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .plan-config-head > .cfg-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .plan-config-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: var(--space-3); align-items: end; }
