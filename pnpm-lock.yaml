@@ -2836,6 +2836,9 @@ importers:
       '@tomradex/items':
         specifier: workspace:*
         version: link:../items
+      '@tomradex/oplog':
+        specifier: workspace:*
+        version: link:../oplog
       '@tomradex/settings':
         specifier: workspace:*
         version: link:../settings

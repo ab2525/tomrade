@@ -223,3 +223,62 @@ it("posts one wakeup card and every state change updates that same card; the IPC
     await t.ctx.fiber.dispose();
   }
 });
+
+// the item write ticks on the real clock, so these run on it too
+async function watched(status: "doing" | "done") {
+  const t = await boot();
+  const board = t.ctx.boards.list(t.project.id)[0]!;
+  const item = t.ctx.items.create({ projectId: t.project.id, title: "Watched", boardId: board.id, by: "human" });
+  const wake = t.w.schedule(t.project.id, t.thread.id, null, { onItemStatus: { key: item.key, status } }, "check it", Date.now());
+  const move = (to: "todo" | "doing" | "verifying" | "done") => t.ctx.items.update(t.project.id, item.id, { status: to }, "human");
+  return { t, wake, move };
+}
+
+it("a status wake-up fires when the ticket passed through the target and left between ticks", async () => {
+  const { t, wake, move } = await watched("doing");
+  try {
+    move("doing");
+    move("verifying");
+    await t.ctx.schedules.tick(Date.now() + MIN);
+    await settle();
+    expect(t.w.get(t.project.id, wake.id)!.state).toBe("fired");
+    expect(t.heard[0]).toContain("Doing");
+  } finally {
+    await t.ctx.fiber.dispose();
+  }
+});
+
+it("a status wake-up that came due while the thread was busy fires once it is free, though the ticket moved on", async () => {
+  const { t, wake, move } = await watched("doing");
+  try {
+    t.gate.hold = true;
+    t.ctx.agent.send(t.project.id, t.thread.id, { kind: "text", text: "busy" });
+    await settle();
+    move("doing");
+    await t.ctx.schedules.tick(Date.now() + MIN);
+    expect(t.w.get(t.project.id, wake.id)!.state).toBe("pending");
+    move("verifying");
+    t.gate.hold = false;
+    t.gate.release!();
+    await settle();
+    await t.ctx.schedules.tick(Date.now() + 2 * MIN);
+    await settle();
+    expect(t.w.get(t.project.id, wake.id)!.state).toBe("fired");
+  } finally {
+    await t.ctx.fiber.dispose();
+  }
+});
+
+it("a status wake-up ends with the reason when the ticket reaches Done without passing the target", async () => {
+  const { t, wake, move } = await watched("doing");
+  try {
+    move("done");
+    await t.ctx.schedules.tick(Date.now() + MIN);
+    await settle();
+    const row = t.w.get(t.project.id, wake.id)!;
+    expect(row.state).toBe("fired");
+    expect(t.heard[0]).toContain("is Done, so it will not reach Doing");
+  } finally {
+    await t.ctx.fiber.dispose();
+  }
+});
