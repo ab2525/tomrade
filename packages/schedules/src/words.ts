@@ -48,6 +48,12 @@ export const SCHEDULE_WORDS = defineWords("schedules", {
     wakeupExpired: "Gave up: {{trigger}} did not happen by {{time}}.",
     wakeupFailed: "Could not wake this conversation: {{error}}",
     wakeupCancelled: "Cancelled",
+    wakeupNoSuch: "No such wake-up in this conversation",
+    wakeupAlreadyFired: "That wake-up already fired",
+    wakeupAlreadyFinished: "That wake-up already finished ({{state}})",
+    wakeupStateExpired: "gave up",
+    wakeupStateCancelled: "cancelled",
+    wakeupStateFailed: "failed",
     wakeupOpenOnly: "Wake-ups run on this machine while Tomrade is open; one that comes due while it is closed fires once when Tomrade starts again, within 24 hours."
   },
   zh: {
@@ -97,6 +103,12 @@ export const SCHEDULE_WORDS = defineWords("schedules", {
     wakeupExpired: "已放弃：到 {{time}} 为止，{{trigger}} 没有发生。",
     wakeupFailed: "无法唤醒这个对话：{{error}}",
     wakeupCancelled: "已取消",
+    wakeupNoSuch: "这个对话里没有这个唤醒",
+    wakeupAlreadyFired: "这个唤醒已经触发过了",
+    wakeupAlreadyFinished: "这个唤醒已经结束（{{state}}）",
+    wakeupStateExpired: "已放弃",
+    wakeupStateCancelled: "已取消",
+    wakeupStateFailed: "失败",
     wakeupOpenOnly: "唤醒只在这台机器上、Tomrade 打开时运行；Tomrade 关闭期间到期的唤醒，会在 24 小时内再次启动时触发一次。"
   }
 });

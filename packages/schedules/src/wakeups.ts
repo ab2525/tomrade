@@ -76,6 +76,7 @@ export const WakeupWhen = z.union([
 ]);
 
 const STATUS_WORD = { backlog: "statusBacklog", todo: "statusTodo", doing: "statusDoing", verifying: "statusVerifying", done: "statusDone", cancelled: "statusCancelled" } as const;
+const STATE_WORD = { expired: "wakeupStateExpired", cancelled: "wakeupStateCancelled", failed: "wakeupStateFailed" } as const;
 const statusName = (s: ItemStatus, locale: LanguageTag) => SCHEDULE_WORDS(locale)(STATUS_WORD[s]);
 
 /** The one place a trigger kind is described and evaluated. */
@@ -200,10 +201,12 @@ export class Wakeups {
 
   /** `threadId` null: the person cancelling from the card, who needs no thread to prove it is theirs. */
   cancel(projectId: string, threadId: string | null, id: string, now = Date.now()): void {
+    const t = SCHEDULE_WORDS(this.locale());
     const w = this.get(projectId, id);
-    if (!w || (threadId !== null && w.threadId !== threadId)) throw new Error("No such wake-up in this conversation");
-    if (w.state !== "pending") throw new Error(w.state === "fired" ? "That wake-up already fired" : `That wake-up already finished (${w.state})`);
-    this.finish(projectId, id, "cancelled", SCHEDULE_WORDS(this.locale())("wakeupCancelled"), now);
+    if (!w || (threadId !== null && w.threadId !== threadId)) throw new Error(t("wakeupNoSuch"));
+    if (w.state === "fired") throw new Error(t("wakeupAlreadyFired"));
+    if (w.state !== "pending") throw new Error(t("wakeupAlreadyFinished", { state: t(STATE_WORD[w.state]) }));
+    this.finish(projectId, id, "cancelled", t("wakeupCancelled"), now);
   }
 
   removeThread(projectId: string, threadId: string): void {
