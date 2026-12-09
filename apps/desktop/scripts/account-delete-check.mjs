@@ -150,7 +150,7 @@ const run = async () => {
     await sleep(400);
     await press(`[...document.querySelectorAll('.palette-row')].find(r => r.textContent.trim() === 'About Tomrade')`);
     await sleep(900);
-    await press(`[...document.querySelectorAll('.side-row')].find(r => r.textContent.trim() === 'Account')`);
+    await press(`document.querySelector('.side-row[data-pane="devices"]')`);
     await sleep(700);
   };
 
@@ -217,7 +217,7 @@ const run = async () => {
   await sleep(500);
   await press(`[...document.querySelectorAll('.palette-row')].find(r => /关于/.test(r.textContent))`);
   await sleep(900);
-  await press(`[...document.querySelectorAll('.side-row')].find(r => r.textContent.trim() === '账号')`);
+  await press(`document.querySelector('.side-row[data-pane="devices"]')`);
   await sleep(700);
   await press(button("注销账号…", "document.querySelector('.dlg-body')"));
   check("中文：确认注销账号", await until(`(${step}?.textContent ?? '').includes('注销你的 Tomrade 账号？')`), await stepText());

@@ -159,7 +159,7 @@ const run = async () => {
   // The account's own page in Settings: the panel links to it, and there the way in changes without disconnecting first.
   const via = `document.querySelector('.sheet-settings [data-testid="connection-via"]')?.dataset.via`;
   await press(`document.querySelector('[data-testid="connection-change"]')`);
-  check("the panel links to the account's page in Settings", (await until(`!!(${via})`)) && (await $(`document.querySelector('.sheet-settings .side-row[aria-current="true"]')?.textContent.trim()`)) === "GitHub");
+  check("the panel links to the account's page in Settings", (await until(`!!(${via})`)) && (await $(`document.querySelector('.sheet-settings .side-row[aria-current="true"]')?.dataset.pane`)) === "git");
   check("which says how the account is connected", (await $(via)) === "secret" && (await $(`document.querySelector('.sheet-settings .dlg-body')?.textContent ?? ''`)).includes("Connected as @octo"));
   await shot("45-github-settings-page");
 

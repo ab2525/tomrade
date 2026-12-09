@@ -500,7 +500,7 @@ const run = async () => {
   await sleep(500);
   await press(`[...document.querySelectorAll('.palette-row')].find(r => /关于/.test(r.textContent))`);
   await sleep(900);
-  await press(`[...document.querySelectorAll('.side-row')].find(r => r.textContent.trim() === '设备')`);
+  await press(`document.querySelector('.side-row[data-pane="devices"]')`);
   await sleep(700);
   const zh = await paneText();
   check("中文：设备页、这台电脑、免费版名额", zh.includes("登录了你账号的电脑") && zh.includes("这台电脑") && zh.includes("在线") && zh.includes("已用 1 / 2 台电脑") && zh.includes("在另一台电脑上登录同一个账号"), zh);

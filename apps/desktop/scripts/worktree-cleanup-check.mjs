@@ -107,10 +107,10 @@ const run = async () => {
   // ── Settings › Worktrees: every project's, added up ───────────────────
   await $(`document.dispatchEvent(new KeyboardEvent('keydown', { key: ',', metaKey: true, bubbles: true }));true`);
   await wait(() => $(`!!document.querySelector('.sheet-settings')`));
-  await press(`[...document.querySelectorAll('.sheet-settings .dlg-nav .side-row')].find((b) => b.textContent?.trim() === 'Worktrees')`);
+  await press(`document.querySelector('.sheet-settings .dlg-nav .side-row[data-pane="git"]')`);
   const over = `document.querySelector('[data-testid="worktree-overview"]')`;
   const kpi = (id) => $(`${over}?.querySelector('[data-kpi="${id}"]')?.textContent ?? ''`);
-  check("Settings has a Worktrees pane that counts them across repositories", await wait(async () => (await kpi("count")).includes("3") && (await kpi("count")).includes("Repositories: 1")), await kpi("count"));
+  check("Settings › Git counts the worktrees across repositories", await wait(async () => (await kpi("count")).includes("3") && (await kpi("count")).includes("Repositories: 1")), await kpi("count"));
   check("it says what they take, once each is measured, as a share of the disk", await wait(async () => /They take\d+(\.\d)? MB.*of this disk/.test(await kpi("taken")), 80), await kpi("taken"));
   check("how much of that can go now", await wait(async () => /Can be removed now\d+(\.\d)? MBWorktrees nothing holds: 1/.test(await kpi("free"))), await kpi("free"));
   check("and what the disk has left", /Free on this disk\d+(\.\d)? (GB|MB)of \d/.test(await kpi("disk")), await kpi("disk"));
@@ -211,7 +211,7 @@ const run = async () => {
   await sleep(2500);
   await $(`document.dispatchEvent(new KeyboardEvent('keydown', { key: ',', metaKey: true, bubbles: true }));true`);
   await wait(() => $(`!!document.querySelector('.sheet-settings')`));
-  await press(`[...document.querySelectorAll('.sheet-settings .dlg-nav .side-row')].find((b) => b.textContent?.trim() === 'Worktrees')`);
+  await press(`document.querySelector('.sheet-settings .dlg-nav .side-row[data-pane="git"]')`);
   check("Settings counts the folder git no longer knows", await wait(async () => (await kpi("count")).includes("2")), await kpi("count"));
   check("as space of its own, not as something that can go", await wait(async () => (await $(`[...${over}.querySelectorAll('[data-bar="split"] .usage-share-seg')].map((seg) => seg.dataset.bucket).join()`)) === "open,stray" && /Left behind1 · [0-9.]+ MB/.test(await $(`${over}.querySelector('.usage-engine-key[data-bucket="stray"]')?.textContent ?? ''`)), 80), await $(`${over}.querySelector('[data-legend="split"]')?.textContent ?? null`));
   check("nothing is offered to remove in one press", (await kpi("free")).includes("Worktrees nothing holds: 0") && (await $(`${over}.querySelector('.worktree-overview-clear')?.disabled === true && !${over}.querySelector('.worktree-free-list')`)), await kpi("free"));

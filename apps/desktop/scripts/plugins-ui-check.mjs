@@ -205,7 +205,7 @@ const run = async () => {
   check("and says so when nothing matches", /No plugin matches “nothing-called-this”/.test(await $(`document.querySelector('.dlg-body').textContent`)));
 
   // Assistant lists only the engines that are running, and says where the rest are.
-  await press(`[...document.querySelectorAll('.dlg-nav .side-row')].find(r => r.textContent.trim() === 'Assistant')`);
+  await press(`document.querySelector('.dlg-nav .side-row[data-pane="assistant"]')`);
   await sleep(700);
   const moreEngines = await $(`document.querySelector('[data-testid="more-engines"]')?.textContent ?? ''`);
   check("the Assistant pane names the engine that is switched off, by name rather than row id", moreEngines.includes("Scripted (no model)") && !moreEngines.includes("engine-scripted"), moreEngines);
@@ -219,7 +219,7 @@ const run = async () => {
   // local-agents is the conductor of the engines plugins describe (@tomradex/engine-acp).
   check("which shows the engines and nothing else", (await rowIds()) === "engine-tomrade,engine-loop,engine-pi-builtin,engine-scripted,engine-claude-code,engine-codex,engine-pi,doctor,local-agents", await rowIds());
   await shot("30-plugins-engines");
-  await press(`[...document.querySelectorAll('.dlg-nav .side-row')].find(r => r.textContent.trim() === 'Assistant')`);
+  await press(`document.querySelector('.dlg-nav .side-row[data-pane="assistant"]')`);
   await sleep(400);
   await press(`[...document.querySelectorAll('.dlg-nav .side-row')].find(r => r.textContent.trim() === 'Manage plugins')`);
   await sleep(500);

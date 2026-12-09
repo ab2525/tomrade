@@ -151,7 +151,7 @@ const run = async () => {
     await sleep(400);
     await press(`[...document.querySelectorAll('.palette-row')].find(r => r.textContent.trim() === 'About Tomrade')`);
     await sleep(900);
-    await press(`[...document.querySelectorAll('.side-row')].find(r => r.textContent.trim() === 'Account')`);
+    await press(`document.querySelector('.side-row[data-pane="devices"]')`);
     await sleep(700);
   };
 

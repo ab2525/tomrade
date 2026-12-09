@@ -77,7 +77,7 @@ const run = async () => {
   await sleep(2000);
   await $(`document.dispatchEvent(new KeyboardEvent('keydown', { key: ',', metaKey: true, bubbles: true }));true`);
   await sleep(800);
-  await press(`[...document.querySelectorAll('.dlg-nav .side-row')].find((r) => r.textContent?.trim() === 'Assistant')`);
+  await press(`document.querySelector('.dlg-nav .side-row[data-pane="assistant"]')`);
   await sleep(300);
   // the worker role is an advanced knob: the fold opens it, and the sign-in checks start then
   const advanced = `document.querySelector('[data-fold="assistant-advanced"] .fold-head')`;
@@ -111,9 +111,9 @@ const run = async () => {
   await sleep(31_000); // the sign-in probes are cached for 30s
   const refused = await ctx.llm.completeJson(schema, { system: "count", user: "four" }).then(() => "answered", (e) => String(e));
   check("signed out, a call says the picked agent cannot answer", /set to Claude Code/.test(refused), refused);
-  await press(`[...document.querySelectorAll('.dlg-nav .side-row')].find((r) => r.textContent?.trim() !== 'Assistant')`);
+  await press(`document.querySelector('.dlg-nav .side-row:not([data-pane="assistant"])')`);
   await sleep(300);
-  await press(`[...document.querySelectorAll('.dlg-nav .side-row')].find((r) => r.textContent?.trim() === 'Assistant')`);
+  await press(`document.querySelector('.dlg-nav .side-row[data-pane="assistant"]')`);
   await sleep(300);
   await press(advanced);
   await sleep(1500);

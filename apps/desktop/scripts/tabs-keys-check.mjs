@@ -44,7 +44,7 @@ const run = async () => {
   await ctx.storage.ready;
   for (const seeded of ctx.projects.list()) ctx.projects.remove(seeded.id);
   ctx.settings.set({ ...ctx.settings.get(), language: "en", onboarding: { seen: ["*"] } });
-  // as main.ts does: Settings › Sessions offers the key for the whole computer too
+  // as main.ts does: Settings › Terminal › Sessions offers the key for the whole computer too
   ctx.settings.register(SESSIONS_SECTION);
   const project = ctx.projects.create({ name: "Tabs regression", keyPrefix: "TAB" });
   await ctx.storage.ready;
@@ -228,11 +228,11 @@ const run = async () => {
   await press(`${globalRow} [data-testid="keys-reset"]`);
   check("Reset takes the key back to none", await wait(() => overrides().terminalWindowGlobal === undefined), overrides());
 
-  // ── the same key from Settings › Sessions: none, ⌥Space, or one pressed there — one setting, both panes show it ──
-  const sessionsRow = `[...document.querySelectorAll('.sheet-settings .dlg-nav .side-row')].find((n) => n.textContent.trim() === 'Sessions')`;
+  // ── the same key from Settings › Terminal › Sessions: none, ⌥Space, or one pressed there — one setting, both panes show it ──
+  const sessionsRow = `document.querySelector('.sheet-settings .dlg-nav .side-row[data-pane="terminal"]')`;
   const hotkey = '[data-testid="global-hotkey"]';
   const hotkeyPicked = () => $(`document.querySelector('${hotkey} [aria-checked="true"]')?.dataset.hotkey ?? null`);
-  check("Settings has a Sessions pane", await wait(() => $(`!!${sessionsRow}`), "the Sessions row"));
+  check("Settings has a Terminal pane, with Sessions in it", await wait(() => $(`!!${sessionsRow}`), "the Sessions row"));
   await $(`${sessionsRow}.click(); true`);
   check("Sessions offers the key for the whole computer, none until one is picked", await wait(async () => (await hotkeyPicked()) === "none", "the Sessions key"), await hotkeyPicked());
   await press(`${hotkey} [data-hotkey="altSpace"]`);

@@ -84,7 +84,7 @@ const run = async () => {
   // ── a wrong key is caught at save ────────────────────────────────────
   await $(`document.dispatchEvent(new KeyboardEvent('keydown', { key: ',', metaKey: true, bubbles: true }));true`);
   await sleep(800);
-  await press(`[...document.querySelectorAll('.dlg-nav .side-row')].find((r) => r.textContent?.trim() === 'Assistant')`);
+  await press(`document.querySelector('.dlg-nav .side-row[data-pane="assistant"]')`);
   await sleep(500);
   await press(button("+ Custom"));
   await sleep(400);
@@ -99,7 +99,7 @@ const run = async () => {
   await sleep(100);
   check("editing the key clears the complaint", (await $(`!document.querySelector('.profile-problem')`)) === true);
   await sleep(1500);
-  check("the form shows what the listing says the model reads, with no boxes to tick", (await $(`document.querySelector('#pfMedia')?.textContent ?? ''`)) === "Reads text and images." && (await $(`!document.querySelector('.panel input[type=checkbox]')`)) === true, await $(`document.querySelector('#pfMedia')?.textContent ?? ''`));
+  check("the form shows what the listing says the model reads, with no boxes to tick", (await $(`document.querySelector('#pfMedia')?.textContent ?? ''`)) === "Reads text and images." && (await $(`!document.querySelector('#pfMedia')?.closest('.panel')?.querySelector('input[type=checkbox]')`)) === true, await $(`document.querySelector('#pfMedia')?.textContent ?? ''`));
   await press(button("Save profile"));
   await sleep(1500);
   check("a key the endpoint accepts saves the profile", profiles().length === 1 && profiles()[0].apiKey === "good", profiles());

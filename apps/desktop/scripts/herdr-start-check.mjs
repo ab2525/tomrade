@@ -93,8 +93,8 @@ app.whenReady().then(async () => {
     const openCodeLink = async () => {
       await wait(() => js(`!!document.querySelector('button[aria-label="设置"]')`));
       await js(`document.querySelector('button[aria-label="设置"]').click(); true`);
-      await wait(() => js(`!![...document.querySelectorAll('.side-row')].find(r => r.textContent.includes('代码关联'))`));
-      await js(`[...document.querySelectorAll('.side-row')].find(r => r.textContent.includes('代码关联')).click(); true`);
+      await wait(() => js(`!!document.querySelector('.side-row[data-pane="terminal"]')`));
+      await js(`document.querySelector('.side-row[data-pane="terminal"]').click(); true`);
       await wait(() => js(`!!document.querySelector('[data-testid="herdr-recommendation"]')`));
     };
     await openCodeLink();
