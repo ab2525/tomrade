@@ -8,7 +8,8 @@ import { Tools, type ToolInvocation } from "@tomradex/tools";
 import { Agent } from "@tomradex/agent";
 import { Schedules } from "@tomradex/schedules";
 
-const T0 = new Date(2026, 10, 30, 10, 0).getTime();
+// the latest 10:00 local: texts assert "10:30", and item/agent ticks read the real clock, which must stay inside T0+24h or wake-ups expire
+const T0 = (() => { const d = new Date(); d.setHours(10, 0, 0, 0); return d.getTime() > Date.now() ? d.getTime() - 24 * 3_600_000 : d.getTime(); })();
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 
